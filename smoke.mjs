@@ -24,9 +24,9 @@ function mockReqRes(method, url, body) {
 }
 
 async function call(path, method = 'GET', body) {
-  const entry = routes.find((r) => r.path === `/douyin-workbench/${path.split('?')[0]}`);
+  const entry = routes.find((r) => r.path === `/dsh-yuanmu-douyin-workbench/${path.split('?')[0]}`);
   const { req, res } = mockReqRes(method, '/x', body);
-  req.url = `/douyin-workbench/${path}`;
+  req.url = `/dsh-yuanmu-douyin-workbench/${path}`;
   await entry.handler(req, res);
   return { status: res.statusCode, type: res.headers['content-type'], body: res.headers['content-type']?.startsWith('image/') ? `<${res.body.length ?? 'buffer'} bytes>` : res.body };
 }
@@ -35,7 +35,7 @@ console.log('\n[status]', JSON.stringify(await call('status')));
 console.log('\n[login/begin]', JSON.stringify(await call('login/begin', 'POST', {})));
 const begin = JSON.parse((await call('login/begin', 'POST', {})).body);
 if (begin.qrUrl) {
-  console.log('\n[login/qr]', JSON.stringify(await call(begin.qrUrl.replace('douyin-workbench/', ''))));
+  console.log('\n[login/qr]', JSON.stringify(await call(begin.qrUrl.replace('dsh-yuanmu-douyin-workbench/', ''))));
   console.log('\n[login/qr bad token]', JSON.stringify(await call('login/qr?t=nope')));
 }
 console.log('\n[login/complete]', JSON.stringify(await call('login/complete', 'POST', {})));

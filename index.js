@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,12 +24,27 @@ class HttpError extends Error {
 
 /* ---------- CLI resolution & execution ---------- */
 
+/** Probe several candidate locations; remember which were tried so the panel can explain a miss. */
 function resolveCli(config) {
-  if (typeof config?.cliPath === 'string' && config.cliPath.trim() !== '') return config.cliPath.trim();
-  const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local');
-  const local = join(localAppData, 'douyin-open-cli', 'bin', process.platform === 'win32' ? 'douyin-open-cli.exe' : 'douyin-open-cli');
-  if (existsSync(local)) return local;
-  return 'douyin-open-cli';
+  const exe = process.platform === 'win32' ? 'douyin-open-cli.exe' : 'douyin-open-cli';
+  const candidates = [];
+  if (typeof config?.cliPath === 'string' && config.cliPath.trim() !== '') candidates.push(config.cliPath.trim());
+  const appDataDirs = [process.env.LOCALAPPDATA, join(homedir(), 'AppData', 'Local')].filter(Boolean);
+  for (const dir of [...new Set(appDataDirs)]) candidates.push(join(dir, 'douyin-open-cli', 'bin', exe));
+  for (const dir of [process.env.USERPROFILE && join(process.env.USERPROFILE, '.local', 'bin'), '/usr/local/bin', '/usr/bin'].filter(Boolean)) {
+    candidates.push(join(dir, exe));
+  }
+  const found = candidates.find((path) => existsSync(path));
+  if (found) return { cli: found, candidates, found: true };
+  // Last resort: let Windows resolve it from PATH (`where`).
+  if (process.platform === 'win32') {
+    try {
+      const probe = spawnSync('where.exe', ['douyin-open-cli'], { windowsHide: true, timeout: 10_000, encoding: 'utf8' });
+      const hit = String(probe.stdout ?? '').split(/\r?\n/).map((line) => line.trim()).find((line) => line.toLowerCase().endsWith('.exe') && existsSync(line));
+      if (hit) return { cli: hit, candidates, found: true };
+    } catch {}
+  }
+  return { cli: exe, candidates, found: false };
 }
 
 /** Run the CLI once and parse its JSON envelope: `{ ok, data, error, meta }`. Never throws for business failures. */
@@ -66,8 +81,13 @@ function runCli(cli, args, { timeoutMs = CLI_TIMEOUT_MS } = {}) {
         finish({ ok: false, error: { code: 'CLI_BAD_OUTPUT', message: `${text.slice(0, 200)} ${stderr.slice(-300)}`.trim() }, raw: `${text}\n${stderr}` });
         return;
       }
+      // Douyin item ids exceed Number.MAX_SAFE_INTEGER; quote them before JSON.parse so the digits survive.
+      const safe = text
+        .slice(start)
+        .replace(/("(?:\w*Id|item_id|video_id|aweme_id)"\s*:\s*)(\d{15,})/g, '$1"$2"')
+        .replace(/("(?:\w*Id|item_id|video_id|aweme_id)"\s*:\s*\[)\s*(\d{15,})((?:\s*,\s*\d{15,})*)\s*(\])/g, '$1"$2"$3$4');
       try {
-        finish({ ...JSON.parse(text.slice(start)), raw: `${text}\n${stderr}` });
+        finish({ ...JSON.parse(safe), raw: `${text}\n${stderr}` });
       } catch {
         finish({ ok: false, error: { code: 'CLI_BAD_OUTPUT', message: stderr.slice(-300) || text.slice(0, 200) }, raw: `${text}\n${stderr}` });
       }
@@ -333,7 +353,8 @@ async function dispatch(ctx, workDir, title, prompt, bindings) {
 /* ---------- apply ---------- */
 
 export function apply(ctx, config) {
-  const cli = resolveCli(config);
+  const resolved = resolveCli(config);
+  const cli = resolved.cli;
   const workDir = typeof config?.workDir === 'string' && config.workDir.trim() !== '' ? config.workDir.trim() : DEFAULT_WORK_DIR;
   const bindings = new Map();
   let qrToken = null;
@@ -348,7 +369,15 @@ export function apply(ctx, config) {
           runCli(cli, ['--version']),
         ]);
         if (!status.ok && status.error?.code === 'CLI_NOT_FOUND') {
-          sendJson(res, 200, { cliFound: false, cliPath: cli, loggedIn: false, error: status.error?.message });
+          sendJson(res, 200, {
+            cliFound: false,
+            cliPath: cli,
+            candidates: resolved.candidates,
+            platform: process.platform,
+            spawnError: status.error?.message ?? null,
+            loggedIn: false,
+            error: status.error?.message,
+          });
           return;
         }
         const d = status.ok ? (status.data ?? {}) : {};

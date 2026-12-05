@@ -362,7 +362,17 @@ window.__ModuleLoader__.load({
       /* ---- status problems ---- */
       const problems = [];
       if (status !== null && !status.cliFound) {
-        problems.push(h('div', { key: 'cli', style: s.warnCard }, `${t('cliMissing')}`, h('a', { style: s.link, href: 'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md', target: '_blank', rel: 'noopener noreferrer' }, 'douyin-open-cli-installation-guide.md'), ' ', h('span', { style: s.mono }, status.cliPath ?? ''), ' ', h('button', { style: { ...s.smallBtn, marginLeft: 10 }, onClick: refresh }, t('retry'))));
+        const diags = [
+          status.spawnError ? `spawn: ${status.spawnError}` : null,
+          status.platform ? `platform: ${status.platform}` : null,
+          Array.isArray(status.candidates) && status.candidates.length > 0 ? `已探测：${status.candidates.join('  |  ')}` : null,
+        ].filter(Boolean);
+        problems.push(h('div', { key: 'cli', style: s.warnCard },
+          `${t('cliMissing')}`,
+          h('a', { style: s.link, href: 'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md', target: '_blank', rel: 'noopener noreferrer' }, 'douyin-open-cli-installation-guide.md'),
+          ' ',
+          h('button', { style: { ...s.smallBtn, marginLeft: 10 }, onClick: refresh }, t('retry')),
+          h('div', { style: { ...s.mono, marginTop: 8, wordBreak: 'break-all', lineHeight: 1.8 } }, diags.map((line, i) => h('div', { key: i }, line)))));
       }
       if (statusError !== null) problems.push(h('div', { key: 'err', style: s.errCard }, fill(t('loadError'), { message: statusError })));
 
