@@ -30,6 +30,18 @@ class HttpError extends Error {
 
 /* ---------- CLI resolution & execution ---------- */
 
+/** Verify a candidate path really runs by spawning `--version` once. Sandboxed hosts (e.g. DSH
+ * workspace-write file policy) may virtualize `existsSync` so installed paths outside the
+ * workspace report false; actually executing the binary does not depend on the file sandbox. */
+function probeBySpawn(path) {
+  try {
+    const probe = spawnSync(path, ['--version'], { windowsHide: true, timeout: 15_000, encoding: 'utf8' });
+    return probe.status === 0 && String(probe.stdout ?? '').includes('douyin-open-cli');
+  } catch {
+    return false;
+  }
+}
+
 /** Probe several candidate locations; remember which were tried so the panel can explain a miss. */
 function resolveCli(config) {
   const exe = process.platform === 'win32' ? 'douyin-open-cli.exe' : 'douyin-open-cli';
@@ -42,11 +54,15 @@ function resolveCli(config) {
   }
   const found = candidates.find((path) => existsSync(path));
   if (found) return { cli: found, candidates, found: true };
+  // existsSync can lie under file sandboxes; fall back to actually running each candidate.
+  const proven = candidates.find((path) => probeBySpawn(path));
+  if (proven) return { cli: proven, candidates, found: true };
   // Last resort: let Windows resolve it from PATH (`where`).
   if (process.platform === 'win32') {
     try {
       const probe = spawnSync('where.exe', ['douyin-open-cli'], { windowsHide: true, timeout: 10_000, encoding: 'utf8' });
-      const hit = String(probe.stdout ?? '').split(/\r?\n/).map((line) => line.trim()).find((line) => line.toLowerCase().endsWith('.exe') && existsSync(line));
+      const hits = String(probe.stdout ?? '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line.toLowerCase().endsWith('.exe'));
+      const hit = hits.find((line) => existsSync(line)) ?? hits.find((line) => probeBySpawn(line));
       if (hit) return { cli: hit, candidates, found: true };
     } catch {}
   }
