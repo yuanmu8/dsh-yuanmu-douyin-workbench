@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, createWriteStream, mkdirSync, unlinkSync } from 'node:fs';
+import { existsSync, createWriteStream, mkdirSync, unlinkSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import https from 'node:https';
 import { homedir } from 'node:os';
@@ -319,6 +319,11 @@ function runProcess(exe, args, { env, timeoutMs, windowsHide = true } = {}) {
   });
 }
 
+/** True when `path` reads as a non-empty file (does not trust existsSync). */
+function fileHasBytes(path, min = 1) {
+  try { return readFileSync(path).length >= min; } catch { return false; }
+}
+
 /** Download the official installer with a fallback chain, because fresh machines often reach the
  *  internet only through a system proxy that Node's https does not consult:
  *    1. Node https (direct, retried once — ECONNRESET is often transient)
@@ -339,13 +344,13 @@ async function downloadInstaller({ psExe, env, system32, script, timeoutMs }) {
   if (existsSync(psExe)) {
     const ps = await runProcess(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
       `$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${script}'`], { env, timeoutMs });
-    if (ps.code === 0 && existsSync(script)) return { ok: true, via: 'powershell', attempts };
+    if (ps.code === 0 && fileHasBytes(script)) return { ok: true, via: 'powershell', attempts };
     attempts.push(`powershell: ${ps.output.trim().split(/\r?\n/).filter(Boolean).pop() ?? `exit ${ps.code}`}`);
   }
   const curl = join(system32, 'curl.exe');
   if (existsSync(curl)) {
     const c = await runProcess(curl, ['--fail', '--silent', '--show-error', '--location', url, '--output', script], { env, timeoutMs });
-    if (c.code === 0 && existsSync(script)) return { ok: true, via: 'curl', attempts };
+    if (c.code === 0 && fileHasBytes(script)) return { ok: true, via: 'curl', attempts };
     attempts.push(`curl: ${c.output.trim().split(/\r?\n/).filter(Boolean).pop() ?? `exit ${c.code}`}`);
   }
   return { ok: false, via: null, attempts };
@@ -613,7 +618,9 @@ export function apply(ctx, config) {
           retryAfterSeconds: d.retry_after_seconds ?? 1,
           verificationUrl: d.verification_url ?? null,
         };
-        if (payload.status === 'pending' && typeof d.qr_image_path === 'string' && existsSync(d.qr_image_path)) {
+        if (payload.status === 'pending' && typeof d.qr_image_path === 'string' && d.qr_image_path !== '') {
+          // Do not gate on existsSync (it can disagree with the CLI's own view of its temp dir);
+          // the QR route reads the file and answers 404 itself if it is unreadable.
           qrToken = randomBytes(12).toString('hex');
           qrPath = d.qr_image_path;
           payload.qrUrl = `dsh-yuanmu-douyin-workbench/login/qr?t=${qrToken}`;
@@ -625,8 +632,13 @@ export function apply(ctx, config) {
       path: 'login/qr', method: 'GET', json: false,
       handler: async (req, res) => {
         const t = queryOf(req).get('t');
-        if (!qrToken || t !== qrToken || !qrPath || !existsSync(qrPath)) throw new HttpError(404, 'qr-not-found', '二维码已失效，请重新获取');
-        const png = await readFile(qrPath);
+        if (!qrToken || t !== qrToken || !qrPath) throw new HttpError(404, 'qr-not-found', '二维码已失效，请重新获取');
+        let png;
+        try {
+          png = await readFile(qrPath);
+        } catch {
+          throw new HttpError(404, 'qr-not-found', '二维码图片已不存在，请重新获取');
+        }
         res.statusCode = 200;
         res.setHeader('content-type', 'image/png');
         res.setHeader('cache-control', 'no-store');
