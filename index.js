@@ -195,7 +195,7 @@ const intInRange = (raw, fallback, min, max) => {
 function route({ path, method = 'POST', json = method === 'POST', handler }) {
   return {
     kind: 'exact',
-    path: `/douyin-workbench/${path}`,
+    path: `/dsh-yuanmu-douyin-workbench/${path}`,
     auth: 'required',
     handler: async (req, res) => {
       try {
@@ -207,7 +207,7 @@ function route({ path, method = 'POST', json = method === 'POST', handler }) {
         await handler(req, res);
       } catch (error) {
         if (res.headersSent) { res.end(); return; }
-        if (!(error instanceof HttpError)) console.error(`[douyin-workbench] ${method} /${path} failed:`, error);
+        if (!(error instanceof HttpError)) console.error(`[dsh-yuanmu-douyin-workbench] ${method} /${path} failed:`, error);
         sendJson(res, error instanceof HttpError ? error.status : 500, {
           code: error instanceof HttpError ? error.code : 'internal-error',
           message: safeMessage(error),
@@ -237,7 +237,7 @@ const KIT_MODES = {
     title: '作品复盘', needsInput: false,
     prompt: () => [
       '用 huashu-douyin-kit skill 的「作品复盘」模式复盘我的抖音账号。',
-      '开工前先读 SKILL.md、experience/经验.md，再读 references/复盘.md；用 douyin-open-cli（已在本机登录）拉取我的作品，运行 scripts/works.py，产出目录用 F:/python/dsh/douyin-workbench-data/review/。',
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/复盘.md；用 douyin-open-cli（已在本机登录）拉取我的作品，运行 scripts/works.py，产出目录用 F:/python/dsh/dsh-yuanmu-douyin-workbench-data/review/。',
       '按 reference 的四步分析：头部集中度、分型对比、近10条 vs 之前、增长曲线（如已有快照）。',
       '先说清口径：CLI 没有播放量、完播率和涨粉，比的是互动结构不是流量。',
       '最后给出 3 条可执行的下一步内容建议。',
@@ -383,7 +383,7 @@ export function apply(ctx, config) {
         if (payload.status === 'pending' && typeof d.qr_image_path === 'string' && existsSync(d.qr_image_path)) {
           qrToken = randomBytes(12).toString('hex');
           qrPath = d.qr_image_path;
-          payload.qrUrl = `douyin-workbench/login/qr?t=${qrToken}`;
+          payload.qrUrl = `dsh-yuanmu-douyin-workbench/login/qr?t=${qrToken}`;
         }
         sendJson(res, 200, payload);
       },
@@ -466,7 +466,7 @@ export function apply(ctx, config) {
   ];
 
   for (const entry of routes) {
-    ctx.effect(() => ctx.webServer.register(entry), `douyin-workbench: /${entry.path}`);
+    ctx.effect(() => ctx.webServer.register(entry), `dsh-yuanmu-douyin-workbench: /${entry.path}`);
   }
 }
 

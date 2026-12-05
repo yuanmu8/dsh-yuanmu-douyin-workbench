@@ -1,11 +1,11 @@
 window.__ModuleLoader__.load({
-  id: '@local/douyin-workbench',
+  id: '@local/dsh-yuanmu-douyin-workbench',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
 
     const NS = 'douyinWorkbench';
-    const PANEL_ID = 'douyin-workbench';
+    const PANEL_ID = 'dsh-yuanmu-douyin-workbench';
     const API_TIMEOUT_MS = 150 * 1000;
     const PAGE_SIZE = 30;
 
@@ -108,7 +108,7 @@ window.__ModuleLoader__.load({
       const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
       const options = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', signal: controller.signal };
       if (body !== undefined) { options.headers = { 'content-type': 'application/json' }; options.body = JSON.stringify(body); }
-      return fetch(`douyin-workbench/${path}`, options)
+      return fetch(`dsh-yuanmu-douyin-workbench/${path}`, options)
         .then(async (response) => {
           const text = await response.text();
           let payload = null;
@@ -481,7 +481,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout', 'uiWorkspace'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'douyin-workbench: dictionaries');
+        ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'dsh-yuanmu-douyin-workbench: dictionaries');
         const t = ctx.locale.bind(NS);
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',

@@ -1,5 +1,5 @@
 - insert:
-    - id: douyin-workbench-ui
-      name: '@local/douyin-workbench'
+    - id: dsh-yuanmu-douyin-workbench-ui
+      name: '@local/dsh-yuanmu-douyin-workbench'
       config:
         workDir: 'F:/python/dsh'

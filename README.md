@@ -1,4 +1,4 @@
-# 抖音运营工作台 · douyin-workbench
+# 抖音运营工作台 · dsh-yuanmu-douyin-workbench
 
 一个 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai) 插件：在侧边栏加一个「抖音运营」面板，基于本机的 [`douyin-open-cli`](https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md) 和 [huashu-douyin-kit](https://github.com/alchaincyf/huashu-douyin-kit) skill，把抖音开放平台的只读数据和 AI 会话任务装进 GUI。
 
@@ -23,7 +23,7 @@
 在 DSH 的会话里说：
 
 ```text
-把 https://github.com/yuanmu8/douyin-workbench 克隆下来，用 plugin_manager install_bundle 安装 <克隆目录>
+把 https://github.com/yuanmu8/dsh-yuanmu-douyin-workbench 克隆下来，用 plugin_manager install_bundle 安装 <克隆目录>
 ```
 
 或手动：克隆本仓库，然后在 DSH 的 **Plugins → Add plugin** 选择克隆目录。
@@ -47,7 +47,7 @@
 ## 目录结构
 
 ```text
-douyin-workbench/
+dsh-yuanmu-douyin-workbench/
 ├── package.json        # DSH bundle + client 清单
 ├── cordis.patch.yml    # 插件行声明与默认配置
 ├── index.js            # Host 侧：webServer 路由 + CLI 封装 + 会话编排
