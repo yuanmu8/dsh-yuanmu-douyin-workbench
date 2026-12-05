@@ -248,8 +248,6 @@ const queryOf = (req) => new URL(req.url ?? '/', 'http://localhost').searchParam
 const sessionControllerOf = (ctx) => ctx.get('sessionController') ?? ctx.sessionController;
 const neverAborted = () => new AbortController().signal;
 
-/** Run the OFFICIAL installer verbatim from the installation guide (same URL, same flags).
- *  Triggered only by an explicit user click in the panel. */
 /** Download a URL to a file over HTTPS only, following up to 5 redirects. No shell involved. */
 function downloadToFile(url, dest, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -281,10 +279,64 @@ function decodeOutput(buffer) {
   try { return new TextDecoder('gbk').decode(buffer); } catch { return utf8; }
 }
 
+/** Spawn a process, collect stdout+stderr (GBK-aware), kill on timeout. Resolves `{ code, output }`. */
+function runProcess(exe, args, { env, timeoutMs, windowsHide = true } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(exe, args, { windowsHide, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env });
+    } catch (error) {
+      resolve({ code: -1, output: error?.message ?? String(error) });
+      return;
+    }
+    const chunks = [];
+    let settled = false;
+    const finish = (payload) => { if (!settled) { settled = true; resolve(payload); } };
+    const text = () => decodeOutput(Buffer.concat(chunks));
+    const timer = setTimeout(() => { child.kill(); finish({ code: -1, output: `${text()}\n[timeout] 超过 ${Math.round(timeoutMs / 1000)}s 被中止` }); }, timeoutMs);
+    child.stdout.on('data', (chunk) => chunks.push(chunk));
+    child.stderr.on('data', (chunk) => chunks.push(chunk));
+    child.on('error', (error) => { clearTimeout(timer); finish({ code: -1, output: `${text()}\n${error?.message ?? error}` }); });
+    child.on('close', (code) => { clearTimeout(timer); finish({ code, output: text() }); });
+  });
+}
+
+/** Download the official installer with a fallback chain, because fresh machines often reach the
+ *  internet only through a system proxy that Node's https does not consult:
+ *    1. Node https (direct, retried once — ECONNRESET is often transient)
+ *    2. Windows PowerShell Invoke-WebRequest (uses the system/WinINET proxy)
+ *    3. curl.exe from System32 (honours HTTP(S)_PROXY environment variables)
+ *  Returns `{ ok, via, attempts }`; `attempts` holds one line per failed route for the panel. */
+async function downloadInstaller({ psExe, env, system32, script, timeoutMs }) {
+  const url = `${INSTALL_BASE}/install.ps1`;
+  const attempts = [];
+  for (let round = 1; round <= 2; round += 1) {
+    try {
+      await downloadToFile(url, script, Math.min(timeoutMs, 30 * 1000));
+      return { ok: true, via: 'node', attempts };
+    } catch (error) {
+      attempts.push(`node${round > 1 ? '(重试)' : ''}: ${error?.message ?? error}`);
+    }
+  }
+  if (existsSync(psExe)) {
+    const ps = await runProcess(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+      `$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${script}'`], { env, timeoutMs });
+    if (ps.code === 0 && existsSync(script)) return { ok: true, via: 'powershell', attempts };
+    attempts.push(`powershell: ${ps.output.trim().split(/\r?\n/).filter(Boolean).pop() ?? `exit ${ps.code}`}`);
+  }
+  const curl = join(system32, 'curl.exe');
+  if (existsSync(curl)) {
+    const c = await runProcess(curl, ['--fail', '--silent', '--show-error', '--location', url, '--output', script], { env, timeoutMs });
+    if (c.code === 0 && existsSync(script)) return { ok: true, via: 'curl', attempts };
+    attempts.push(`curl: ${c.output.trim().split(/\r?\n/).filter(Boolean).pop() ?? `exit ${c.code}`}`);
+  }
+  return { ok: false, via: null, attempts };
+}
+
 /** Run the OFFICIAL installer verbatim from the installation guide (same URL, same flags).
  *  Triggered only by an explicit user click in the panel.
- *  Windows: the script is downloaded by Node (no PowerShell download step, no nested shell,
- *  no `-Command` quoting) and launched with `-File` and separate arguments. */
+ *  Windows: the script is downloaded by Node (or a proxy-aware fallback), then launched with
+ *  `-File` and separate arguments — no nested shell, no `-Command` quoting. */
 async function installCli(alreadyFound) {
   const isWin = process.platform === 'win32';
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
@@ -295,40 +347,29 @@ async function installCli(alreadyFound) {
     ? { ...process.env, PSModulePath: psModulePath, PATH: `${system32};${join(system32, 'WindowsPowerShell', 'v1.0')};${process.env.PATH ?? ''}` }
     : process.env;
 
-  let spawnArgs;
-  let command = null;
-  if (isWin) {
-    const tempDir = process.env.TEMP || process.env.TMP || process.env.LOCALAPPDATA || join(systemRoot, 'Temp');
-    const dir = join(tempDir, 'douyin-open-cli-install');
-    mkdirSync(dir, { recursive: true });
-    const script = join(dir, 'install.ps1');
-    await downloadToFile(`${INSTALL_BASE}/install.ps1`, script, 120 * 1000);
-    spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AddToPath'];
-    if (alreadyFound) spawnArgs.push('-Force');
-  } else {
-    command = `tmp_dir="$(mktemp -d)" && curl --fail --location --proto '=https' --proto-redir '=https' '${INSTALL_BASE}/install.sh' --output "$tmp_dir/install.sh" && sh "$tmp_dir/install.sh"`;
+  if (!isWin) {
+    const command = `tmp_dir="$(mktemp -d)" && curl --fail --location --proto '=https' --proto-redir '=https' '${INSTALL_BASE}/install.sh' --output "$tmp_dir/install.sh" && sh "$tmp_dir/install.sh"`;
+    const r = await runProcess('sh', ['-c', command], { env: baseEnv, timeoutMs: INSTALL_TIMEOUT_MS, windowsHide: false });
+    return { ok: r.code === 0, output: r.output.slice(-3000), attempts: [] };
   }
 
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = isWin
-        ? spawn(psExe, spawnArgs, { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv })
-        : spawn('sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv });
-    } catch (error) {
-      resolve({ ok: false, output: error?.message ?? String(error) });
-      return;
-    }
-    const chunks = [];
-    let settled = false;
-    const finish = (payload) => { if (!settled) { settled = true; resolve(payload); } };
-    const text = () => decodeOutput(Buffer.concat(chunks));
-    const timer = setTimeout(() => { child.kill(); finish({ ok: false, output: `${text()}\n[timeout] 安装超过 ${Math.round(INSTALL_TIMEOUT_MS / 60000)} 分钟被中止` }); }, INSTALL_TIMEOUT_MS);
-    child.stdout.on('data', (chunk) => chunks.push(chunk));
-    child.stderr.on('data', (chunk) => chunks.push(chunk));
-    child.on('error', (error) => { clearTimeout(timer); finish({ ok: false, output: `${text()}\n${error?.message ?? error}` }); });
-    child.on('close', (code) => { clearTimeout(timer); finish({ ok: code === 0, output: text().slice(-3000) }); });
-  });
+  const tempDir = process.env.TEMP || process.env.TMP || process.env.LOCALAPPDATA || join(systemRoot, 'Temp');
+  const dir = join(tempDir, 'douyin-open-cli-install');
+  mkdirSync(dir, { recursive: true });
+  const script = join(dir, 'install.ps1');
+  const download = await downloadInstaller({ psExe, env: baseEnv, system32, script, timeoutMs: 120 * 1000 });
+  if (!download.ok) {
+    return {
+      ok: false,
+      output: '',
+      attempts: download.attempts,
+      hint: 'network',
+    };
+  }
+  const spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AddToPath'];
+  if (alreadyFound) spawnArgs.push('-Force');
+  const run = await runProcess(psExe, spawnArgs, { env: baseEnv, timeoutMs: INSTALL_TIMEOUT_MS });
+  return { ok: run.code === 0, output: run.output.slice(-3000), attempts: [], via: download.via };
 }
 
 async function listSessions(ctx) {
@@ -460,7 +501,14 @@ export function apply(ctx, config) {
           ok: result.ok && check.ok,
           cliFound: resolved.found,
           cliPath: cli,
+          via: result.via ?? null,
+          attempts: Array.isArray(result.attempts) ? result.attempts : [],
+          hint: result.hint ?? null,
           output: result.output.slice(-1500),
+          manual: {
+            guide: INSTALL_GUIDE,
+            powershell: `$installer = Join-Path $env:TEMP "douyin-open-cli-install.ps1"\nInvoke-WebRequest -UseBasicParsing "${INSTALL_BASE}/install.ps1" -OutFile $installer\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -AddToPath`,
+          },
           // Surface the installer log tail with the error so the toast explains a real failure.
           error: check.ok ? null : [check.error?.message ?? '安装后探测失败', result.output.trim().split('\n').slice(-3).join(' | ')].filter(Boolean).join(' ｜ '),
         });
@@ -605,3 +653,6 @@ export function apply(ctx, config) {
 }
 
 export const inject = ['webServer'];
+
+// Exposed for the smoke test only.
+export const _internals = { downloadInstaller, runProcess, decodeOutput };

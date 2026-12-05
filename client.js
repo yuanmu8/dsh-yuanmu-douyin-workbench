@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
       subtitle: '扫码登录抖音开放 CLI，看自己的作品与收藏，再把拆解、热点、对标、复盘交给 AI 会话。',
       refresh: '刷新', refreshedAt: '上次刷新', cliVersion: 'CLI', loggedIn: '已登录', loggedOut: '未登录', expired: '登录已过期',
       cliMissing: '没有找到 douyin-open-cli。可以一键安装（执行官方安装脚本），或按指南手动安装：', retry: '重试', installBtn: '一键安装 douyin-open-cli', installing: '正在安装（约 1~2 分钟）…', installOk: '安装完成，正在初始化…', installFailed: '安装失败，请按指南手动安装：', installDone: '安装成功，请刷新或点击重试。',
+      installNetTitle: '下载官方安装脚本失败（三种方式都没连上 CDN）', installNetHint: '通常是网络/代理问题：确认这台机器能打开下方的官方指南链接；公司网络请先设置系统代理或 HTTP(S)_PROXY 环境变量，再点「重试」。',
+      installAttempts: '尝试记录', manualTitle: '手动安装（复制到 PowerShell 执行）', copyCmd: '复制命令', installLog: '安装日志',
       loginTitle: '扫码登录抖音开放平台', loginHint: '登录会申请当前 CLI 版本的全部默认权限（作品列表、作品文稿、收藏夹）。不想用了可在抖音「设置—授权管理」撤销。',
       loginBtn: '生成登录二维码', loginLoading: '正在获取二维码…', qrExpires: '二维码有效期至', qrHint: '请用抖音「扫一扫」扫描二维码并确认授权，然后点下方按钮检查登录结果。',
       checkLogin: '我已扫码，检查登录', checking: '检查中…', stillPending: '还没收到授权确认，扫完再点一次检查。', loginOk: '登录成功，正在读取作品…', loginFailed: '登录失败：{message}',
@@ -44,6 +46,8 @@ window.__ModuleLoader__.load({
       subtitle: 'Sign in to the Douyin Open CLI by QR code, browse your own videos and favorites, then hand breakdown, trend, competitor and review tasks to an AI session.',
       refresh: 'Refresh', refreshedAt: 'Last refresh', cliVersion: 'CLI', loggedIn: 'Signed in', loggedOut: 'Not signed in', expired: 'Sign-in expired',
       cliMissing: 'douyin-open-cli was not found. Install it in one click (runs the official installer), or follow the guide:', retry: 'Retry', installBtn: 'Install douyin-open-cli', installing: 'Installing (1–2 minutes)…', installOk: 'Installed. Initializing…', installFailed: 'Install failed. Please install manually per the guide:', installDone: 'Installed. Refresh or click Retry.',
+      installNetTitle: 'Could not download the official installer (all three routes failed)', installNetHint: 'Usually a network/proxy issue: make sure this machine can open the official guide link below. On a corporate network set the system proxy or HTTP(S)_PROXY first, then click Retry.',
+      installAttempts: 'Attempts', manualTitle: 'Manual install (paste into PowerShell)', copyCmd: 'Copy command', installLog: 'Install log',
       loginTitle: 'Sign in to Douyin Open Platform', loginHint: 'Signing in requests every default scope of the current CLI version (own videos, transcripts, favorites). Revoke it in Douyin Settings → Authorization.',
       loginBtn: 'Show sign-in QR code', loginLoading: 'Requesting the QR code…', qrExpires: 'QR code valid until', qrHint: 'Open Douyin, scan the code, confirm the authorization, then check below.',
       checkLogin: 'I have scanned — check', checking: 'Checking…', stillPending: 'No authorization yet. Scan first, then check again.', loginOk: 'Signed in. Loading your videos…', loginFailed: 'Sign-in failed: {message}',
@@ -103,9 +107,9 @@ window.__ModuleLoader__.load({
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
       } catch { return '—'; }
     };
-    function api(path, body) {
+    function api(path, body, timeoutMs = API_TIMEOUT_MS) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       const options = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', signal: controller.signal };
       if (body !== undefined) { options.headers = { 'content-type': 'application/json' }; options.body = JSON.stringify(body); }
       return fetch(`dsh-yuanmu-douyin-workbench/${path}`, options)
@@ -200,6 +204,7 @@ window.__ModuleLoader__.load({
       }
 
       const [installing, setInstalling] = React.useState(false);
+      const [installResult, setInstallResult] = React.useState(null);
 
       async function beginLogin() {
         setQrLoading(true);
@@ -216,11 +221,13 @@ window.__ModuleLoader__.load({
         if (installing) return;
         if (!window.confirm('将下载并执行抖音官方安装脚本（douyin-open-cli 安装指南中的同一命令），是否继续？')) return;
         setInstalling(true);
+        setInstallResult(null);
         try {
-          const payload = await api('install/cli', {});
-          showToast(payload?.ok ? t('installDone') : `${t('installFailed')} ${payload?.error ?? ''}`.slice(0, 200));
+          const payload = await api('install/cli', {}, 15 * 60 * 1000);
+          setInstallResult(payload);
+          showToast(payload?.ok ? t('installDone') : `${t('installFailed')} ${payload?.error ?? (payload?.hint === 'network' ? t('installNetTitle') : '')}`.slice(0, 200));
         } catch (reason) {
-          showToast(fill(t('loginFailed'), { message: errText(reason) }));
+          showToast(fill(t('installFailed'), { message: errText(reason) }));
         } finally {
           setInstalling(false);
           loadStatus();
@@ -391,7 +398,17 @@ window.__ModuleLoader__.load({
           h('button', { style: { ...s.smallBtn, marginLeft: 10 }, onClick: refresh }, t('retry')),
           h('div', { style: { marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' } },
             h('button', { style: { ...s.smallBtn, ...(installing ? s.btnDisabled : {}), borderColor: T.accent, color: T.accent }, disabled: installing, onClick: oneClickInstall }, installing ? t('installing') : t('installBtn'))),
-          h('div', { style: { ...s.mono, marginTop: 8, wordBreak: 'break-all', lineHeight: 1.8 } }, diags.map((line, i) => h('div', { key: i }, line)))));
+          h('div', { style: { ...s.mono, marginTop: 8, wordBreak: 'break-all', lineHeight: 1.8 } }, diags.map((line, i) => h('div', { key: i }, line))),
+          installResult && !installResult.ok && installResult.hint === 'network' ? h('div', { style: { ...s.errCard, marginTop: 10, whiteSpace: 'pre-wrap' } },
+            h('div', { style: { fontWeight: 600, fontFamily: SANS, marginBottom: 6 } }, t('installNetTitle')),
+            h('div', { style: { fontFamily: SANS, color: T.ink } }, t('installNetHint')),
+            (installResult.attempts ?? []).length > 0 ? h('div', { style: { marginTop: 8 } }, `${t('installAttempts')}：`, (installResult.attempts ?? []).map((line, i) => h('div', { key: i }, `· ${line}`))) : null) : null,
+          installResult && !installResult.ok && installResult.manual ? h('div', { style: { ...s.warnCard, marginTop: 10 } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+              h('span', { style: { fontWeight: 600 } }, t('manualTitle')),
+              h('button', { style: s.smallBtn, onClick: () => { navigator.clipboard?.writeText(installResult.manual.powershell).then(() => showToast(t('copied'))).catch(() => {}); } }, t('copyCmd'))),
+            h('pre', { style: { margin: '8px 0 0', padding: 10, background: T.layer2, border: `1px solid ${T.border}`, borderRadius: 6, fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: T.ink } }, installResult.manual.powershell),
+            installResult.output ? h('details', { style: { marginTop: 8 } }, h('summary', { style: { cursor: 'pointer', font: `12px ${SANS}`, color: T.muted } }, t('installLog')), h('pre', { style: { margin: '6px 0 0', padding: 10, background: T.layer2, borderRadius: 6, fontFamily: MONO, fontSize: 11.5, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: 220, overflow: 'auto', color: T.muted } }, installResult.output)) : null) : null));
       }
       if (statusError !== null) problems.push(h('div', { key: 'err', style: s.errCard }, fill(t('loadError'), { message: statusError })));
 
