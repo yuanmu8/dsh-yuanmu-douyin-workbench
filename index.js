@@ -252,21 +252,34 @@ const neverAborted = () => new AbortController().signal;
 function installCli(alreadyFound) {
   const isWin = process.platform === 'win32';
   const force = alreadyFound && isWin ? ' -Force' : '';
+  // Some hosts carry a stripped PATH; resolve powershell.exe by absolute path and
+  // put System32 back into the child PATH so curl/where/tar all resolve too.
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+  const system32 = join(systemRoot, 'System32');
+  const powerShellExe = isWin
+    ? (existsSync(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
+      ? join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      : 'powershell.exe')
+    : 'sh';
   const command = isWin
     ? `$i = Join-Path $env:TEMP 'douyin-open-cli-install.ps1'; ` +
       `Invoke-WebRequest -UseBasicParsing '${INSTALL_BASE}/install.ps1' -OutFile $i; ` +
-      `powershell.exe -NoProfile -ExecutionPolicy Bypass -File $i -AddToPath${force}`
+      `& '${join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')}' -NoProfile -ExecutionPolicy Bypass -File $i -AddToPath${force}`
     : `tmp_dir="$(mktemp -d)" && curl --fail --location --proto '=https' --proto-redir '=https' '${INSTALL_BASE}/install.sh' --output "$tmp_dir/install.sh" && sh "$tmp_dir/install.sh"`;
   return new Promise((resolve) => {
     let child;
     // Some hosts (Electron-based) carry a stripped PSModulePath that breaks Get-FileHash inside
     // the official installer; pass the canonical Windows PowerShell module path explicitly.
     const env = isWin
-      ? { ...process.env, PSModulePath: 'C:\\Windows\\system32\\WindowsPowerShell\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules' }
+      ? {
+        ...process.env,
+        PSModulePath: 'C:\\Windows\\system32\\WindowsPowerShell\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
+        PATH: `${system32};${join(system32, 'WindowsPowerShell', 'v1.0')};${process.env.PATH ?? ''}`,
+      }
       : process.env;
     try {
       child = isWin
-        ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env })
+        ? spawn(powerShellExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env })
         : spawn('sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env });
     } catch (error) {
       resolve({ ok: false, output: error?.message ?? String(error) });
@@ -419,7 +432,8 @@ export function apply(ctx, config) {
           cliFound: resolved.found,
           cliPath: cli,
           output: result.output.slice(-1500),
-          error: check.ok ? null : (check.error?.message ?? '安装后探测失败'),
+          // Surface the installer log tail with the error so the toast explains a real failure.
+          error: check.ok ? null : [check.error?.message ?? '安装后探测失败', result.output.trim().split('\n').slice(-3).join(' | ')].filter(Boolean).join(' ｜ '),
         });
       },
     }),
