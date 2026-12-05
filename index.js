@@ -1,0 +1,473 @@
+import { spawn } from 'node:child_process';
+import { readFile, mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+
+/** Host half of the Douyin operations workbench.
+ *  It wraps the `douyin-open-cli` binary (auth, own videos, favorites, transcripts) behind
+ *  same-origin JSON routes and hands analysis tasks to a Harness session that runs the
+ *  huashu-douyin-kit skill. Read-only: this plugin never calls a write API of Douyin. */
+
+const DEFAULT_WORK_DIR = 'F:/python/dsh';
+const CLI_TIMEOUT_MS = 120 * 1000;
+const MAX_BODY_BYTES = 64 * 1024;
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/* ---------- CLI resolution & execution ---------- */
+
+function resolveCli(config) {
+  if (typeof config?.cliPath === 'string' && config.cliPath.trim() !== '') return config.cliPath.trim();
+  const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local');
+  const local = join(localAppData, 'douyin-open-cli', 'bin', process.platform === 'win32' ? 'douyin-open-cli.exe' : 'douyin-open-cli');
+  if (existsSync(local)) return local;
+  return 'douyin-open-cli';
+}
+
+/** Run the CLI once and parse its JSON envelope: `{ ok, data, error, meta }`. Never throws for business failures. */
+function runCli(cli, args, { timeoutMs = CLI_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(cli, args, { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolve({ ok: false, error: { code: 'CLI_NOT_FOUND', message: error?.message ?? String(error) } });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (payload) => { if (!settled) { settled = true; resolve(payload); } };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ ok: false, error: { code: 'CLI_TIMEOUT', message: `douyin-open-cli ${args.join(' ')} timed out after ${Math.round(timeoutMs / 1000)}s` } });
+    }, timeoutMs);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      finish({ ok: false, error: { code: 'CLI_NOT_FOUND', message: error?.message ?? String(error) } });
+    });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', () => {
+      clearTimeout(timer);
+      const text = stdout.trim();
+      const start = text.indexOf('{');
+      if (start < 0) {
+        finish({ ok: false, error: { code: 'CLI_BAD_OUTPUT', message: `${text.slice(0, 200)} ${stderr.slice(-300)}`.trim() }, raw: `${text}\n${stderr}` });
+        return;
+      }
+      try {
+        finish({ ...JSON.parse(text.slice(start)), raw: `${text}\n${stderr}` });
+      } catch {
+        finish({ ok: false, error: { code: 'CLI_BAD_OUTPUT', message: stderr.slice(-300) || text.slice(0, 200) }, raw: `${text}\n${stderr}` });
+      }
+    });
+  });
+}
+
+/** Gateway envelopes (`{"err_no":0,"data":{…}}`) keep business fields one level down. */
+function unwrap(payload) {
+  const data = payload?.data;
+  if (data && typeof data === 'object' && !Array.isArray(data)
+    && data.data && typeof data.data === 'object' && !Array.isArray(data.data)) return data.data;
+  return data;
+}
+
+function cliError(prefix, result) {
+  const err = result?.error ?? {};
+  const detail = [err.code, err.message, err.details ? JSON.stringify(err.details).slice(0, 200) : ''].filter(Boolean).join(' · ');
+  return new HttpError(502, String(err.code || 'cli-failed').toLowerCase().replace(/_/g, '-'), `${prefix}：${detail || 'unknown error'}`);
+}
+
+/** Map a raw list item (AwemeList / Items) to the flat shape the page renders. Same contract as huashu-douyin-kit/scripts/collect.py. */
+function mapItem(it, when) {
+  const info = it?.ItemInfo ?? it ?? {};
+  const base = info.BaseInfo ?? {};
+  const stats = info.StatisticsInfo ?? {};
+  const share = info.ShareInfo ?? {};
+  let author = {};
+  for (const user of Object.values(it?.RelatedUserInfo ?? {})) {
+    const ub = user?.BaseInfo ?? user ?? {};
+    author = { nickname: ub.Nickname ?? '', openId: ub.OpenUserId ?? ub.OpenUid ?? '' };
+    break;
+  }
+  return {
+    id: String(base.Id ?? ''),
+    title: base.ItemTitle ?? '',
+    desc: base.Desc ?? '',
+    createTime: base.CreateTime ?? null,
+    when: when ?? null,
+    author,
+    digg: Number(stats.DiggCountI64 ?? stats.DiggCount ?? 0),
+    comment: Number(stats.CommentCountI64 ?? stats.CommentCount ?? 0),
+    share: Number(stats.ShareCountI64 ?? stats.ShareCount ?? 0),
+    collect: Number(stats.CollectCount ?? 0),
+    url: share.Url ?? '',
+  };
+}
+
+async function listVideos(cli, { count, maxTime }) {
+  const args = ['video', 'list', '--count', String(count)];
+  if (maxTime) args.push('--max-time', String(maxTime));
+  const result = await runCli(cli, args);
+  if (!result.ok) throw cliError('video list', result);
+  const data = unwrap(result);
+  if (data?.err_no && data.err_no !== 0) throw new HttpError(502, 'douyin-gateway', `${data.err_tips ?? data.message ?? 'douyin error'} (err_no ${data.err_no}${data.log_id ? `, log_id ${data.log_id}` : ''})`);
+  const timeMap = data?.ItemDateMap ?? {};
+  const items = (data?.AwemeList ?? []).map((it) => {
+    const id = String((it?.ItemInfo ?? it)?.BaseInfo?.Id ?? '');
+    const t = timeMap[id];
+    return mapItem(it, t ? t / 1000 : null);
+  }).filter((item) => item.id !== '');
+  return { items, cursor: data?.Cursor ?? null, hasMore: Boolean(data?.HasMore) };
+}
+
+async function listFavorites(cli, { count, maxTime }) {
+  const args = ['user', 'favorites', '--count', String(count)];
+  if (maxTime) args.push('--max-time', String(maxTime));
+  const result = await runCli(cli, args);
+  if (!result.ok) throw cliError('user favorites', result);
+  const data = unwrap(result);
+  if (data?.err_no && data.err_no !== 0) throw new HttpError(502, 'douyin-gateway', `${data.err_tips ?? data.message ?? 'douyin error'} (err_no ${data.err_no}${data.log_id ? `, log_id ${data.log_id}` : ''})`);
+  const timeMap = data?.ItemTimeMap ?? {};
+  const items = (data?.Items ?? []).map((it) => {
+    const id = String((it?.ItemInfo ?? it)?.BaseInfo?.Id ?? '');
+    const t = timeMap[id];
+    return mapItem(it, t ? t / 1_000_000 : null);
+  }).filter((item) => item.id !== '');
+  return { items, cursor: data?.Cursor ?? null, hasMore: Boolean(data?.HasMore) };
+}
+
+async function videoText(cli, videoId) {
+  const result = await runCli(cli, ['video', 'text', '--video-id', String(videoId)]);
+  if (!result.ok) throw cliError('video text', result);
+  const data = unwrap(result);
+  if (data?.err_no && data.err_no !== 0) throw new HttpError(502, 'douyin-gateway', `${data.err_tips ?? data.message ?? 'douyin error'} (err_no ${data.err_no}${data.log_id ? `, log_id ${data.log_id}` : ''})`);
+  return { text: String(data?.high_quality_text ?? data?.data?.high_quality_text ?? ''), raw: data ?? null };
+}
+
+/* ---------- HTTP plumbing ---------- */
+
+function sendJson(res, statusCode, payload) {
+  if (res.headersSent) return;
+  res.statusCode = statusCode;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.setHeader('cache-control', 'no-store');
+  res.end(JSON.stringify(payload));
+}
+
+function safeMessage(error) {
+  if (error instanceof HttpError) return error.message;
+  const text = typeof error === 'string' ? error : (error?.message ?? String(error));
+  return text.replace(/[A-Za-z]:[\\/][^\s'"`)]*/g, '…').slice(0, 300);
+}
+
+async function readJsonBody(req, limit = MAX_BODY_BYTES) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.byteLength;
+    if (size > limit) { req.resume(); throw new HttpError(413, 'payload-too-large', '请求体过大'); }
+    chunks.push(chunk);
+  }
+  let parsed;
+  try { parsed = JSON.parse(Buffer.concat(chunks, size).toString('utf8')); } catch { throw new HttpError(400, 'bad-request', '请求体必须是 JSON'); }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'bad-request', '请求体必须是 JSON 对象');
+  return parsed;
+}
+
+const field = (body, key) => (typeof body[key] === 'string' ? body[key].trim() : '');
+const intInRange = (raw, fallback, min, max) => {
+  const n = Number.parseInt(String(raw ?? ''), 10);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+};
+
+function route({ path, method = 'POST', json = method === 'POST', handler }) {
+  return {
+    kind: 'exact',
+    path: `/douyin-workbench/${path}`,
+    auth: 'required',
+    handler: async (req, res) => {
+      try {
+        if (req.method !== method) { res.statusCode = 405; res.setHeader('allow', method); res.end(); return; }
+        if (json) {
+          const type = String(req.headers['content-type']).split(';', 1)[0]?.trim().toLowerCase();
+          if (type !== 'application/json') throw new HttpError(415, 'unsupported-media-type', 'content-type 必须是 application/json');
+        }
+        await handler(req, res);
+      } catch (error) {
+        if (res.headersSent) { res.end(); return; }
+        if (!(error instanceof HttpError)) console.error(`[douyin-workbench] ${method} /${path} failed:`, error);
+        sendJson(res, error instanceof HttpError ? error.status : 500, {
+          code: error instanceof HttpError ? error.code : 'internal-error',
+          message: safeMessage(error),
+        });
+      }
+    },
+  };
+}
+
+const queryOf = (req) => new URL(req.url ?? '/', 'http://localhost').searchParams;
+
+/* ---------- session orchestration ---------- */
+
+const sessionControllerOf = (ctx) => ctx.get('sessionController') ?? ctx.sessionController;
+const neverAborted = () => new AbortController().signal;
+
+async function listSessions(ctx) {
+  const controller = sessionControllerOf(ctx);
+  if (!controller?.list) return [];
+  const result = await controller.list({}, neverAborted());
+  return Array.isArray(result?.items) ? result.items : [];
+}
+
+/** Task catalogue for the "kit" tab. Each entry builds the prompt a Harness session receives. */
+const KIT_MODES = {
+  review: {
+    title: '作品复盘', needsInput: false,
+    prompt: () => [
+      '用 huashu-douyin-kit skill 的「作品复盘」模式复盘我的抖音账号。',
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/复盘.md；用 douyin-open-cli（已在本机登录）拉取我的作品，运行 scripts/works.py，产出目录用 F:/python/dsh/douyin-workbench-data/review/。',
+      '按 reference 的四步分析：头部集中度、分型对比、近10条 vs 之前、增长曲线（如已有快照）。',
+      '先说清口径：CLI 没有播放量、完播率和涨粉，比的是互动结构不是流量。',
+      '最后给出 3 条可执行的下一步内容建议。',
+    ].join('\n'),
+  },
+  breakdown: {
+    title: '拆解爆款', needsInput: true,
+    prompt: (input) => [
+      `用 huashu-douyin-kit skill 的「拆解」模式拆解这条抖音：${input}`,
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/拆解.md。',
+      '缺网页补位或视频理解（火山方舟 ARK_API_KEY）时，直接告诉我缺什么、怎么补，不要硬跑。',
+      '产出按六步拆解：数据、高赞评论、逐字口播稿、前3秒画面、剪辑节奏、配乐，最后给我可复用的选题/脚本结论。',
+    ].join('\n'),
+  },
+  hot: {
+    title: '关键词热点', needsInput: true,
+    prompt: (input) => [
+      `用 huashu-douyin-kit skill 的「热点」模式，看看抖音上「${input}」最近什么火，顺便帮我找选题。`,
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/热点.md。',
+      '网页补位不可用时告诉我需要什么样的浏览器能力，不要编造数据。',
+      '产出：聚类简报 + 头部几条的要点 + 5 个我能做的选题。',
+    ].join('\n'),
+  },
+  account: {
+    title: '对标账号', needsInput: true,
+    prompt: (input) => [
+      `用 huashu-douyin-kit skill 的「对标账号」模式分析这个账号：${input}`,
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/对标账号.md。',
+      '网页补位不可用时告诉我需要什么，不要编造数据。',
+      '产出：主页近况、爆款、系列、互动比值，以及我可以借鉴的 3 点。',
+    ].join('\n'),
+  },
+  digest: {
+    title: '今日抖音', needsInput: true,
+    prompt: (input) => [
+      `用 huashu-douyin-kit skill 的「今日抖音」模式，按兴趣词「${input}」替我看看今天抖音上有什么高赞内容，读完写一份速览。`,
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/今日抖音.md。',
+      '网页补位不可用时告诉我需要什么，不要编造数据。',
+    ].join('\n'),
+  },
+  publish: {
+    title: '发布助手', needsInput: true,
+    prompt: (input) => [
+      `用 huashu-douyin-kit skill 的「发布助手」模式，帮我把这个视频准备好发抖音：${input}`,
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/发布.md。',
+      '硬规矩：写操作一律先给我看具体内容再执行，发布默认停在投稿前一步，不要自动点发布。',
+      '先给我标题、话题、封面和可见范围的方案。',
+    ].join('\n'),
+  },
+  'video-review': {
+    title: '单条复盘', needsInput: true,
+    prompt: (input) => [
+      `围绕我自己的这条抖音作品做单条复盘：${input}`,
+      '用 douyin-open-cli（已在本机登录）执行 video text 读取这条作品的文稿，并对照作品列表里的点赞/评论/收藏/分享四项互动。',
+      '分析开头 3 秒钩子、信息结构、口播节奏，给出下一条的脚本建议（3 个版本的开头）。',
+      '不要尝试发布或修改任何内容。',
+    ].join('\n'),
+  },
+};
+
+/** Create (or reuse) a session titled `抖音·<title>` in the work dir and send it the prompt. */
+async function dispatch(ctx, workDir, title, prompt, bindings) {
+  const controller = sessionControllerOf(ctx);
+  if (!controller?.create || !controller.prompt) {
+    throw new HttpError(503, 'sessions-unavailable', '当前 Harness 未提供会话控制服务，无法自动开会话');
+  }
+  let items = [];
+  try { items = await listSessions(ctx); } catch {}
+  const live = new Map(items.map((item) => [item.sessionId ?? item.id, item]));
+  const bound = bindings.get(title);
+  let sessionId = null;
+  let created = false;
+  const existing = bound !== undefined ? live.get(bound) : undefined;
+  if (existing && !existing.blank) {
+    sessionId = bound;
+  } else {
+    ({ sessionId } = await controller.create({ cwd: workDir }));
+    created = true;
+    if (typeof controller.rename === 'function') {
+      try { await controller.rename({ sessionId, title: `抖音·${title}` }); } catch {}
+    }
+    bindings.set(title, sessionId);
+  }
+  await controller.prompt({
+    sessionId,
+    requestId: `dywb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    mode: 'queue',
+    content: [{ type: 'text', text: prompt }],
+  }, neverAborted());
+  return { sessionId, created };
+}
+
+/* ---------- apply ---------- */
+
+export function apply(ctx, config) {
+  const cli = resolveCli(config);
+  const workDir = typeof config?.workDir === 'string' && config.workDir.trim() !== '' ? config.workDir.trim() : DEFAULT_WORK_DIR;
+  const bindings = new Map();
+  let qrToken = null;
+  let qrPath = null;
+
+  const routes = [
+    route({
+      path: 'status', method: 'GET', json: false,
+      handler: async (req, res) => {
+        const [status, version] = await Promise.all([
+          runCli(cli, ['auth', 'status']),
+          runCli(cli, ['--version']),
+        ]);
+        if (!status.ok && status.error?.code === 'CLI_NOT_FOUND') {
+          sendJson(res, 200, { cliFound: false, cliPath: cli, loggedIn: false, error: status.error?.message });
+          return;
+        }
+        const d = status.ok ? (status.data ?? {}) : {};
+        // `--version` prints plain text ("douyin-open-cli version 1.0.12"), not JSON.
+        const versionMatch = /(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/.exec(version.raw ?? '');
+        sendJson(res, 200, {
+          cliFound: true,
+          cliPath: cli,
+          version: versionMatch ? versionMatch[1] : '',
+          loggedIn: Boolean(d.logged_in),
+          credentialStatus: d.credential_status ?? null,
+          openId: d.open_id ?? null,
+          expiresAt: d.expires_at ?? null,
+          missingScopes: Array.isArray(d.missing_scopes) ? d.missing_scopes : [],
+          reauthorizationRequired: Boolean(d.reauthorization_required),
+          error: status.ok ? null : (status.error?.message ?? null),
+        });
+      },
+    }),
+    route({
+      path: 'login/begin',
+      handler: async (req, res) => {
+        const result = await runCli(cli, ['auth', 'login', '--begin']);
+        if (!result.ok) throw cliError('auth login', result);
+        const d = result.data ?? {};
+        const payload = {
+          status: d.status ?? 'pending',
+          expiresAt: d.expires_at ?? null,
+          retryAfterSeconds: d.retry_after_seconds ?? 1,
+          verificationUrl: d.verification_url ?? null,
+        };
+        if (payload.status === 'pending' && typeof d.qr_image_path === 'string' && existsSync(d.qr_image_path)) {
+          qrToken = randomBytes(12).toString('hex');
+          qrPath = d.qr_image_path;
+          payload.qrUrl = `douyin-workbench/login/qr?t=${qrToken}`;
+        }
+        sendJson(res, 200, payload);
+      },
+    }),
+    route({
+      path: 'login/qr', method: 'GET', json: false,
+      handler: async (req, res) => {
+        const t = queryOf(req).get('t');
+        if (!qrToken || t !== qrToken || !qrPath || !existsSync(qrPath)) throw new HttpError(404, 'qr-not-found', '二维码已失效，请重新获取');
+        const png = await readFile(qrPath);
+        res.statusCode = 200;
+        res.setHeader('content-type', 'image/png');
+        res.setHeader('cache-control', 'no-store');
+        res.end(png);
+      },
+    }),
+    route({
+      path: 'login/complete',
+      handler: async (req, res) => {
+        const result = await runCli(cli, ['auth', 'login', '--complete']);
+        if (!result.ok) {
+          const code = String(result.error?.code ?? '');
+          // pending is reported as a non-ok envelope by the CLI; surface it as a state, not a failure.
+          if (/pending/i.test(code) || /pending/i.test(String(result.error?.message ?? ''))) {
+            sendJson(res, 200, { status: 'pending', retryAfterSeconds: result.error?.details?.retry_after_seconds ?? 2 });
+            return;
+          }
+          throw cliError('auth login', result);
+        }
+        const d = result.data ?? {};
+        if (d.status === 'pending') { sendJson(res, 200, { status: 'pending', retryAfterSeconds: d.retry_after_seconds ?? 2 }); return; }
+        qrToken = null;
+        qrPath = null;
+        sendJson(res, 200, { status: 'success' });
+      },
+    }),
+    route({
+      path: 'videos', method: 'GET', json: false,
+      handler: async (req, res) => {
+        const q = queryOf(req);
+        sendJson(res, 200, await listVideos(cli, {
+          count: intInRange(q.get('count'), 20, 1, 30),
+          maxTime: intInRange(q.get('maxTime'), 0, 0, Number.MAX_SAFE_INTEGER) || 0,
+        }));
+      },
+    }),
+    route({
+      path: 'favorites', method: 'GET', json: false,
+      handler: async (req, res) => {
+        const q = queryOf(req);
+        sendJson(res, 200, await listFavorites(cli, {
+          count: intInRange(q.get('count'), 20, 1, 30),
+          maxTime: intInRange(q.get('maxTime'), 0, 0, Number.MAX_SAFE_INTEGER) || 0,
+        }));
+      },
+    }),
+    route({
+      path: 'video/text',
+      handler: async (req, res) => {
+        const body = await readJsonBody(req);
+        const videoId = field(body, 'videoId');
+        if (!/^\d{1,32}$/.test(videoId)) throw new HttpError(400, 'bad-request', 'videoId 必须是数字作品 ID');
+        sendJson(res, 200, await videoText(cli, videoId));
+      },
+    }),
+    route({
+      path: 'run',
+      handler: async (req, res) => {
+        const body = await readJsonBody(req);
+        const mode = KIT_MODES[field(body, 'mode')] ? field(body, 'mode') : '';
+        if (mode === '') throw new HttpError(400, 'bad-request', `mode 必须是：${Object.keys(KIT_MODES).join(' / ')}`);
+        const input = field(body, 'input').slice(0, 2000);
+        if (KIT_MODES[mode].needsInput && input === '') throw new HttpError(400, 'bad-request', '这个任务需要输入（链接 / 口令 / 关键词）');
+        const prompt = KIT_MODES[mode].prompt(input);
+        try { await mkdir(workDir, { recursive: true }); } catch {}
+        const { sessionId, created } = await dispatch(ctx, workDir, KIT_MODES[mode].title, prompt, bindings);
+        sendJson(res, 200, { ok: true, sessionId, created, mode, prompt });
+      },
+    }),
+  ];
+
+  for (const entry of routes) {
+    ctx.effect(() => ctx.webServer.register(entry), `douyin-workbench: /${entry.path}`);
+  }
+}
+
+export const inject = ['webServer'];

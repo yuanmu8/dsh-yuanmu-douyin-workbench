@@ -1,0 +1,34 @@
+{
+  "name": "@local/douyin-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "抖音运营工作台插件：侧边栏面板，扫码登录、我的作品与收藏数据、文稿查看，并把拆解/热点/对标/复盘等任务一键交给 huashu-douyin-kit 会话。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  }
+}

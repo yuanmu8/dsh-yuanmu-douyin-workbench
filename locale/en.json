@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Douyin operations workbench",
+    "description": "A sidebar panel for Douyin creators: scan to sign in to the Douyin Open CLI, browse the engagement counts of your own videos and favorites, read video transcripts, and hand breakdown, trend, competitor, review and digest tasks to a huashu-douyin-kit session in one click.",
+    "detail": "docs/DETAIL.md"
+  }
+}
