@@ -444,6 +444,25 @@ const KIT_MODES = {
       '不要尝试发布或修改任何内容。',
     ].join('\n'),
   },
+  // Not a kit card: the panel hands over here when its own one-click install fails.
+  'install-cli': {
+    title: '安装CLI', needsInput: false, hidden: true,
+    prompt: (input) => [
+      '请帮我在这台电脑上安装抖音开放 CLI（douyin-open-cli），严格按官方安装指南操作：',
+      INSTALL_GUIDE,
+      'Windows 用 install.ps1（指南里有完整 PowerShell 命令，记得 -AddToPath）；macOS/Linux 用 install.sh。',
+      '',
+      '插件面板里的「一键安装」刚刚失败，诊断信息如下：',
+      input || '（无）',
+      '',
+      '步骤：',
+      '1. 先运行 douyin-open-cli --version 看是否其实已经装好。如果装了但不在面板探测的路径里，把真实路径告诉我，我会填到插件配置 cliPath。',
+      '2. 按指南执行安装命令。下载失败时排查网络：公司代理（检查系统代理设置 / HTTP(S)_PROXY 环境变量）、证书校验失败（Node 的 --use-system-ca 只影响 Node；PowerShell 的 Invoke-WebRequest 和 curl.exe 走系统证书库通常可以通过）、必要时换网络或手机热点再试一次。',
+      '3. 安装完成后运行 douyin-open-cli --version 和 douyin-open-cli auth status 核对，把结果原样告诉我。',
+      '4. 不要绕过证书或哈希校验，不要用来路不明的镜像；装不上就明确说卡在哪一步、报错是什么。',
+      '5. 最后提醒我回到侧边栏「抖音运营」面板点「刷新」，然后扫码登录。',
+    ].join('\n'),
+  },
 };
 
 /** Create (or reuse) a session titled `抖音·<title>` in the work dir and send it the prompt. */
@@ -636,8 +655,8 @@ export function apply(ctx, config) {
       handler: async (req, res) => {
         const body = await readJsonBody(req);
         const mode = KIT_MODES[field(body, 'mode')] ? field(body, 'mode') : '';
-        if (mode === '') throw new HttpError(400, 'bad-request', `mode 必须是：${Object.keys(KIT_MODES).join(' / ')}`);
-        const input = field(body, 'input').slice(0, 2000);
+        if (mode === '') throw new HttpError(400, 'bad-request', `mode 必须是：${Object.keys(KIT_MODES).filter((key) => !KIT_MODES[key].hidden).join(' / ')}`);
+        const input = field(body, 'input').slice(0, 4000);
         if (KIT_MODES[mode].needsInput && input === '') throw new HttpError(400, 'bad-request', '这个任务需要输入（链接 / 口令 / 关键词）');
         const prompt = KIT_MODES[mode].prompt(input);
         try { await mkdir(workDir, { recursive: true }); } catch {}

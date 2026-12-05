@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
       cliMissing: '没有找到 douyin-open-cli。可以一键安装（执行官方安装脚本），或按指南手动安装：', retry: '重试', installBtn: '一键安装 douyin-open-cli', installing: '正在安装（约 1~2 分钟）…', installOk: '安装完成，正在初始化…', installFailed: '安装失败，请按指南手动安装：', installDone: '安装成功，请刷新或点击重试。',
       installNetTitle: '下载官方安装脚本失败（三种方式都没连上 CDN）', installNetHint: '通常是网络/代理问题：确认这台机器能打开下方的官方指南链接；公司网络请先设置系统代理或 HTTP(S)_PROXY 环境变量，再点「重试」。',
       installAttempts: '尝试记录', manualTitle: '手动安装（复制到 PowerShell 执行）', copyCmd: '复制命令', installLog: '安装日志',
+      modeInstallCli: '安装CLI', handToAi: '交给 AI 会话安装', handingOver: '正在把诊断信息交给 AI 会话…', installHandoverNote: '已自动开了一个 AI 会话接着装（带上了面的诊断信息）。装完后回到这里点「刷新」。',
       loginTitle: '扫码登录抖音开放平台', loginHint: '登录会申请当前 CLI 版本的全部默认权限（作品列表、作品文稿、收藏夹）。不想用了可在抖音「设置—授权管理」撤销。',
       loginBtn: '生成登录二维码', loginLoading: '正在获取二维码…', qrExpires: '二维码有效期至', qrHint: '请用抖音「扫一扫」扫描二维码并确认授权，然后点下方按钮检查登录结果。',
       checkLogin: '我已扫码，检查登录', checking: '检查中…', stillPending: '还没收到授权确认，扫完再点一次检查。', loginOk: '登录成功，正在读取作品…', loginFailed: '登录失败：{message}',
@@ -48,6 +49,7 @@ window.__ModuleLoader__.load({
       cliMissing: 'douyin-open-cli was not found. Install it in one click (runs the official installer), or follow the guide:', retry: 'Retry', installBtn: 'Install douyin-open-cli', installing: 'Installing (1–2 minutes)…', installOk: 'Installed. Initializing…', installFailed: 'Install failed. Please install manually per the guide:', installDone: 'Installed. Refresh or click Retry.',
       installNetTitle: 'Could not download the official installer (all three routes failed)', installNetHint: 'Usually a network/proxy issue: make sure this machine can open the official guide link below. On a corporate network set the system proxy or HTTP(S)_PROXY first, then click Retry.',
       installAttempts: 'Attempts', manualTitle: 'Manual install (paste into PowerShell)', copyCmd: 'Copy command', installLog: 'Install log',
+      modeInstallCli: 'Install CLI', handToAi: 'Let an AI session install it', handingOver: 'Handing the diagnostics to an AI session…', installHandoverNote: 'An AI session has been opened to continue the install (with the diagnostics above). Come back here and click Refresh when it finishes.',
       loginTitle: 'Sign in to Douyin Open Platform', loginHint: 'Signing in requests every default scope of the current CLI version (own videos, transcripts, favorites). Revoke it in Douyin Settings → Authorization.',
       loginBtn: 'Show sign-in QR code', loginLoading: 'Requesting the QR code…', qrExpires: 'QR code valid until', qrHint: 'Open Douyin, scan the code, confirm the authorization, then check below.',
       checkLogin: 'I have scanned — check', checking: 'Checking…', stillPending: 'No authorization yet. Scan first, then check again.', loginOk: 'Signed in. Loading your videos…', loginFailed: 'Sign-in failed: {message}',
@@ -205,6 +207,7 @@ window.__ModuleLoader__.load({
 
       const [installing, setInstalling] = React.useState(false);
       const [installResult, setInstallResult] = React.useState(null);
+      const [handingOver, setHandingOver] = React.useState(false);
 
       async function beginLogin() {
         setQrLoading(true);
@@ -219,19 +222,46 @@ window.__ModuleLoader__.load({
 
       async function oneClickInstall() {
         if (installing) return;
-        if (!window.confirm('将下载并执行抖音官方安装脚本（douyin-open-cli 安装指南中的同一命令），是否继续？')) return;
+        if (!window.confirm('将下载并执行抖音官方安装脚本（douyin-open-cli 安装指南中的同一命令）；若本机网络装不上，会自动开一个 AI 会话接着装。是否继续？')) return;
         setInstalling(true);
         setInstallResult(null);
         try {
           const payload = await api('install/cli', {}, 15 * 60 * 1000);
           setInstallResult(payload);
-          showToast(payload?.ok ? t('installDone') : `${t('installFailed')} ${payload?.error ?? (payload?.hint === 'network' ? t('installNetTitle') : '')}`.slice(0, 200));
+          if (payload?.ok) showToast(t('installDone'));
+          else {
+            // The host could not install it (network / proxy / TLS interception). Hand the diagnostics
+            // to a Harness session: the agent has its own shell, system cert store and can adapt step by step.
+            await handInstallToSession(payload);
+          }
         } catch (reason) {
           showToast(fill(t('installFailed'), { message: errText(reason) }));
         } finally {
           setInstalling(false);
           loadStatus();
         }
+      }
+
+      function installDiagnostics(payload) {
+        const lines = [];
+        if (payload?.hint) lines.push(`hint: ${payload.hint}`);
+        (payload?.attempts ?? []).forEach((line, i) => lines.push(`${i + 1}) ${line}`));
+        if (payload?.error) lines.push(`探测: ${payload.error}`);
+        if (status?.cliPath) lines.push(`面板探测路径: ${status.cliPath}`);
+        if (Array.isArray(status?.candidates)) lines.push(`已尝试: ${status.candidates.join(' | ')}`);
+        lines.push(`platform: ${status?.platform ?? navigator.platform}`);
+        return lines.join('\n');
+      }
+
+      async function handInstallToSession(payload) {
+        setHandingOver(true);
+        try {
+          const result = await api('run', { mode: 'install-cli', input: installDiagnostics(payload) });
+          showToast(fill(t('kitSent'), { title: t('modeInstallCli') }));
+          if (result?.sessionId) jumpToSession(result.sessionId, t('modeInstallCli'));
+        } catch (reason) {
+          showToast(fill(t('kitFailed'), { message: errText(reason) }));
+        } finally { setHandingOver(false); }
       }
 
       async function completeLogin() {
@@ -405,8 +435,10 @@ window.__ModuleLoader__.load({
             (installResult.attempts ?? []).length > 0 ? h('div', { style: { marginTop: 8 } }, `${t('installAttempts')}：`, (installResult.attempts ?? []).map((line, i) => h('div', { key: i }, `· ${line}`))) : null) : null,
           installResult && !installResult.ok && installResult.manual ? h('div', { style: { ...s.warnCard, marginTop: 10 } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+              h('button', { style: { ...s.smallBtn, ...(handingOver ? s.btnDisabled : {}), borderColor: T.accent, color: T.accent }, disabled: handingOver, onClick: () => handInstallToSession(installResult) }, handingOver ? t('handingOver') : `🤖 ${t('handToAi')}`),
               h('span', { style: { fontWeight: 600 } }, t('manualTitle')),
               h('button', { style: s.smallBtn, onClick: () => { navigator.clipboard?.writeText(installResult.manual.powershell).then(() => showToast(t('copied'))).catch(() => {}); } }, t('copyCmd'))),
+            h('div', { style: { ...s.cardHint, marginTop: 6 } }, t('installHandoverNote')),
             h('pre', { style: { margin: '8px 0 0', padding: 10, background: T.layer2, border: `1px solid ${T.border}`, borderRadius: 6, fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: T.ink } }, installResult.manual.powershell),
             installResult.output ? h('details', { style: { marginTop: 8 } }, h('summary', { style: { cursor: 'pointer', font: `12px ${SANS}`, color: T.muted } }, t('installLog')), h('pre', { style: { margin: '6px 0 0', padding: 10, background: T.layer2, borderRadius: 6, fontFamily: MONO, fontSize: 11.5, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxHeight: 220, overflow: 'auto', color: T.muted } }, installResult.output)) : null) : null));
       }
