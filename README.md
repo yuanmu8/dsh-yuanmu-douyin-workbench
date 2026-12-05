@@ -28,6 +28,8 @@
 
 或手动：克隆本仓库，然后在 DSH 的 **Plugins → Add plugin** 选择克隆目录。
 
+**没装 douyin-open-cli 也没关系**：打开侧边栏「抖音运营」面板，会看到「一键安装 douyin-open-cli」按钮。点击后插件执行官方安装指南中的同一安装命令（SHA256 校验、事务式安装、写入用户 PATH），完成后自动重新探测，直接进入扫码登录。也可按[官方指南](https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md)手动安装。
+
 ### 配置
 
 在插件的 patch 中可改：

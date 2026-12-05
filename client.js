@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       panel: '抖音运营', kicker: 'DOUYIN × OPS WORKBENCH — CREATOR DESK', titleLead: '抖音 ', titleRest: '运营工作台',
       subtitle: '扫码登录抖音开放 CLI，看自己的作品与收藏，再把拆解、热点、对标、复盘交给 AI 会话。',
       refresh: '刷新', refreshedAt: '上次刷新', cliVersion: 'CLI', loggedIn: '已登录', loggedOut: '未登录', expired: '登录已过期',
-      cliMissing: '没有找到 douyin-open-cli。请按安装指南安装后重试：', retry: '重试',
+      cliMissing: '没有找到 douyin-open-cli。可以一键安装（执行官方安装脚本），或按指南手动安装：', retry: '重试', installBtn: '一键安装 douyin-open-cli', installing: '正在安装（约 1~2 分钟）…', installOk: '安装完成，正在初始化…', installFailed: '安装失败，请按指南手动安装：', installDone: '安装成功，请刷新或点击重试。',
       loginTitle: '扫码登录抖音开放平台', loginHint: '登录会申请当前 CLI 版本的全部默认权限（作品列表、作品文稿、收藏夹）。不想用了可在抖音「设置—授权管理」撤销。',
       loginBtn: '生成登录二维码', loginLoading: '正在获取二维码…', qrExpires: '二维码有效期至', qrHint: '请用抖音「扫一扫」扫描二维码并确认授权，然后点下方按钮检查登录结果。',
       checkLogin: '我已扫码，检查登录', checking: '检查中…', stillPending: '还没收到授权确认，扫完再点一次检查。', loginOk: '登录成功，正在读取作品…', loginFailed: '登录失败：{message}',
@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
       panel: 'Douyin ops', kicker: 'DOUYIN × OPS WORKBENCH — CREATOR DESK', titleLead: 'Douyin ', titleRest: 'operations workbench',
       subtitle: 'Sign in to the Douyin Open CLI by QR code, browse your own videos and favorites, then hand breakdown, trend, competitor and review tasks to an AI session.',
       refresh: 'Refresh', refreshedAt: 'Last refresh', cliVersion: 'CLI', loggedIn: 'Signed in', loggedOut: 'Not signed in', expired: 'Sign-in expired',
-      cliMissing: 'douyin-open-cli was not found. Install it with the official guide, then retry: ', retry: 'Retry',
+      cliMissing: 'douyin-open-cli was not found. Install it in one click (runs the official installer), or follow the guide:', retry: 'Retry', installBtn: 'Install douyin-open-cli', installing: 'Installing (1–2 minutes)…', installOk: 'Installed. Initializing…', installFailed: 'Install failed. Please install manually per the guide:', installDone: 'Installed. Refresh or click Retry.',
       loginTitle: 'Sign in to Douyin Open Platform', loginHint: 'Signing in requests every default scope of the current CLI version (own videos, transcripts, favorites). Revoke it in Douyin Settings → Authorization.',
       loginBtn: 'Show sign-in QR code', loginLoading: 'Requesting the QR code…', qrExpires: 'QR code valid until', qrHint: 'Open Douyin, scan the code, confirm the authorization, then check below.',
       checkLogin: 'I have scanned — check', checking: 'Checking…', stillPending: 'No authorization yet. Scan first, then check again.', loginOk: 'Signed in. Loading your videos…', loginFailed: 'Sign-in failed: {message}',
@@ -199,6 +199,8 @@ window.__ModuleLoader__.load({
         loadAll().then(() => setRefreshedAt(new Date()));
       }
 
+      const [installing, setInstalling] = React.useState(false);
+
       async function beginLogin() {
         setQrLoading(true);
         try {
@@ -208,6 +210,21 @@ window.__ModuleLoader__.load({
         } catch (reason) {
           showToast(fill(t('loginFailed'), { message: errText(reason) }));
         } finally { setQrLoading(false); }
+      }
+
+      async function oneClickInstall() {
+        if (installing) return;
+        if (!window.confirm('将下载并执行抖音官方安装脚本（douyin-open-cli 安装指南中的同一命令），是否继续？')) return;
+        setInstalling(true);
+        try {
+          const payload = await api('install/cli', {});
+          showToast(payload?.ok ? t('installDone') : `${t('installFailed')} ${payload?.error ?? ''}`.slice(0, 200));
+        } catch (reason) {
+          showToast(fill(t('loginFailed'), { message: errText(reason) }));
+        } finally {
+          setInstalling(false);
+          loadStatus();
+        }
       }
 
       async function completeLogin() {
@@ -372,6 +389,8 @@ window.__ModuleLoader__.load({
           h('a', { style: s.link, href: 'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md', target: '_blank', rel: 'noopener noreferrer' }, 'douyin-open-cli-installation-guide.md'),
           ' ',
           h('button', { style: { ...s.smallBtn, marginLeft: 10 }, onClick: refresh }, t('retry')),
+          h('div', { style: { marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            h('button', { style: { ...s.smallBtn, ...(installing ? s.btnDisabled : {}), borderColor: T.accent, color: T.accent }, disabled: installing, onClick: oneClickInstall }, installing ? t('installing') : t('installBtn'))),
           h('div', { style: { ...s.mono, marginTop: 8, wordBreak: 'break-all', lineHeight: 1.8 } }, diags.map((line, i) => h('div', { key: i }, line)))));
       }
       if (statusError !== null) problems.push(h('div', { key: 'err', style: s.errCard }, fill(t('loadError'), { message: statusError })));

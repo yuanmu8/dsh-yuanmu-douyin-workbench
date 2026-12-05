@@ -12,7 +12,10 @@ import { randomBytes } from 'node:crypto';
 
 const DEFAULT_WORK_DIR = 'F:/python/dsh';
 const CLI_TIMEOUT_MS = 120 * 1000;
+const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
+const INSTALL_GUIDE = 'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md';
+const INSTALL_BASE = 'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli';
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -244,6 +247,48 @@ const queryOf = (req) => new URL(req.url ?? '/', 'http://localhost').searchParam
 const sessionControllerOf = (ctx) => ctx.get('sessionController') ?? ctx.sessionController;
 const neverAborted = () => new AbortController().signal;
 
+/** Run the OFFICIAL installer verbatim from the installation guide (same URL, same flags).
+ *  Triggered only by an explicit user click in the panel. */
+function installCli(alreadyFound) {
+  const isWin = process.platform === 'win32';
+  const force = alreadyFound && isWin ? ' -Force' : '';
+  const command = isWin
+    ? `$i = Join-Path $env:TEMP 'douyin-open-cli-install.ps1'; ` +
+      `Invoke-WebRequest -UseBasicParsing '${INSTALL_BASE}/install.ps1' -OutFile $i; ` +
+      `powershell.exe -NoProfile -ExecutionPolicy Bypass -File $i -AddToPath${force}`
+    : `tmp_dir="$(mktemp -d)" && curl --fail --location --proto '=https' --proto-redir '=https' '${INSTALL_BASE}/install.sh' --output "$tmp_dir/install.sh" && sh "$tmp_dir/install.sh"`;
+  return new Promise((resolve) => {
+    let child;
+    // Some hosts (Electron-based) carry a stripped PSModulePath that breaks Get-FileHash inside
+    // the official installer; pass the canonical Windows PowerShell module path explicitly.
+    const env = isWin
+      ? { ...process.env, PSModulePath: 'C:\\Windows\\system32\\WindowsPowerShell\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules' }
+      : process.env;
+    try {
+      child = isWin
+        ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env })
+        : spawn('sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env });
+    } catch (error) {
+      resolve({ ok: false, output: error?.message ?? String(error) });
+      return;
+    }
+    let out = '';
+    let settled = false;
+    const finish = (payload) => { if (!settled) { settled = true; resolve(payload); } };
+    const timer = setTimeout(() => { child.kill(); finish({ ok: false, output: `${out}\n[timeout] 安装超过 ${Math.round(INSTALL_TIMEOUT_MS / 60000)} 分钟被中止` }); }, INSTALL_TIMEOUT_MS);
+    const collect = (chunk) => { out += chunk; };
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.on('error', (error) => { clearTimeout(timer); finish({ ok: false, output: `${out}\n${error?.message ?? error}` }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      finish({ ok: code === 0, output: out.slice(-3000) });
+    });
+  });
+}
+
 async function listSessions(ctx) {
   const controller = sessionControllerOf(ctx);
   if (!controller?.list) return [];
@@ -353,14 +398,31 @@ async function dispatch(ctx, workDir, title, prompt, bindings) {
 /* ---------- apply ---------- */
 
 export function apply(ctx, config) {
-  const resolved = resolveCli(config);
-  const cli = resolved.cli;
+  let resolved = resolveCli(config);
+  let cli = resolved.cli;
   const workDir = typeof config?.workDir === 'string' && config.workDir.trim() !== '' ? config.workDir.trim() : DEFAULT_WORK_DIR;
   const bindings = new Map();
   let qrToken = null;
   let qrPath = null;
 
   const routes = [
+    route({
+      path: 'install/cli',
+      handler: async (req, res) => {
+        const result = await installCli(resolved.found);
+        resolved = resolveCli(config);
+        cli = resolved.cli;
+        // Probe with a JSON-speaking command; `--version` prints plain text and would read as a parse failure.
+        const check = await runCli(cli, ['auth', 'status']);
+        sendJson(res, 200, {
+          ok: result.ok && check.ok,
+          cliFound: resolved.found,
+          cliPath: cli,
+          output: result.output.slice(-1500),
+          error: check.ok ? null : (check.error?.message ?? '安装后探测失败'),
+        });
+      },
+    }),
     route({
       path: 'status', method: 'GET', json: false,
       handler: async (req, res) => {
