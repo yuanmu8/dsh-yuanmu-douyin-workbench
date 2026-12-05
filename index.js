@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, createWriteStream, mkdirSync, unlinkSync } from 'node:fs';
 import { readFile, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import https from 'node:https';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -249,56 +250,84 @@ const neverAborted = () => new AbortController().signal;
 
 /** Run the OFFICIAL installer verbatim from the installation guide (same URL, same flags).
  *  Triggered only by an explicit user click in the panel. */
-function installCli(alreadyFound) {
+/** Download a URL to a file over HTTPS only, following up to 5 redirects. No shell involved. */
+function downloadToFile(url, dest, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const attempt = (current, redirectsLeft) => {
+      const req = https.get(current, { timeout: timeoutMs }, (res) => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+          res.resume();
+          if (redirectsLeft <= 0) { reject(new Error('too many redirects')); return; }
+          attempt(new URL(res.headers.location, current).toString(), redirectsLeft - 1);
+          return;
+        }
+        if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode} downloading ${current}`)); return; }
+        const file = createWriteStream(dest);
+        res.pipe(file);
+        file.on('finish', () => file.close(() => resolve(dest)));
+        file.on('error', (error) => { try { unlinkSync(dest); } catch {} reject(error); });
+      });
+      req.on('timeout', () => req.destroy(new Error(`download timeout after ${Math.round(timeoutMs / 1000)}s`)));
+      req.on('error', reject);
+    };
+    attempt(url, 5);
+  });
+}
+
+/** Windows consoles emit GBK when they cannot render UTF-8; fall back to a GBK decode. */
+function decodeOutput(buffer) {
+  const utf8 = buffer.toString('utf8');
+  if (!utf8.includes('\uFFFD')) return utf8;
+  try { return new TextDecoder('gbk').decode(buffer); } catch { return utf8; }
+}
+
+/** Run the OFFICIAL installer verbatim from the installation guide (same URL, same flags).
+ *  Triggered only by an explicit user click in the panel.
+ *  Windows: the script is downloaded by Node (no PowerShell download step, no nested shell,
+ *  no `-Command` quoting) and launched with `-File` and separate arguments. */
+async function installCli(alreadyFound) {
   const isWin = process.platform === 'win32';
-  const force = alreadyFound && isWin ? ' -Force' : '';
-  // Some hosts carry a stripped PATH; resolve powershell.exe by absolute path and
-  // put System32 back into the child PATH so curl/where/tar all resolve too.
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
   const system32 = join(systemRoot, 'System32');
-  const powerShellExe = isWin
-    ? (existsSync(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
-      ? join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-      : 'powershell.exe')
-    : 'sh';
-  const command = isWin
-    ? `$i = Join-Path $env:TEMP 'douyin-open-cli-install.ps1'; ` +
-      `Invoke-WebRequest -UseBasicParsing '${INSTALL_BASE}/install.ps1' -OutFile $i; ` +
-      `& '${join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')}' -NoProfile -ExecutionPolicy Bypass -File $i -AddToPath${force}`
-    : `tmp_dir="$(mktemp -d)" && curl --fail --location --proto '=https' --proto-redir '=https' '${INSTALL_BASE}/install.sh' --output "$tmp_dir/install.sh" && sh "$tmp_dir/install.sh"`;
+  const psExe = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const psModulePath = `${join(system32, 'WindowsPowerShell', 'Modules')};C:\\Program Files\\WindowsPowerShell\\Modules;${join(system32, 'WindowsPowerShell', 'v1.0', 'Modules')}`;
+  const baseEnv = isWin
+    ? { ...process.env, PSModulePath: psModulePath, PATH: `${system32};${join(system32, 'WindowsPowerShell', 'v1.0')};${process.env.PATH ?? ''}` }
+    : process.env;
+
+  let spawnArgs;
+  let command = null;
+  if (isWin) {
+    const tempDir = process.env.TEMP || process.env.TMP || process.env.LOCALAPPDATA || join(systemRoot, 'Temp');
+    const dir = join(tempDir, 'douyin-open-cli-install');
+    mkdirSync(dir, { recursive: true });
+    const script = join(dir, 'install.ps1');
+    await downloadToFile(`${INSTALL_BASE}/install.ps1`, script, 120 * 1000);
+    spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AddToPath'];
+    if (alreadyFound) spawnArgs.push('-Force');
+  } else {
+    command = `tmp_dir="$(mktemp -d)" && curl --fail --location --proto '=https' --proto-redir '=https' '${INSTALL_BASE}/install.sh' --output "$tmp_dir/install.sh" && sh "$tmp_dir/install.sh"`;
+  }
+
   return new Promise((resolve) => {
     let child;
-    // Some hosts (Electron-based) carry a stripped PSModulePath that breaks Get-FileHash inside
-    // the official installer; pass the canonical Windows PowerShell module path explicitly.
-    const env = isWin
-      ? {
-        ...process.env,
-        PSModulePath: 'C:\\Windows\\system32\\WindowsPowerShell\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',
-        PATH: `${system32};${join(system32, 'WindowsPowerShell', 'v1.0')};${process.env.PATH ?? ''}`,
-      }
-      : process.env;
     try {
       child = isWin
-        ? spawn(powerShellExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env })
-        : spawn('sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env });
+        ? spawn(psExe, spawnArgs, { windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv })
+        : spawn('sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env: baseEnv });
     } catch (error) {
       resolve({ ok: false, output: error?.message ?? String(error) });
       return;
     }
-    let out = '';
+    const chunks = [];
     let settled = false;
     const finish = (payload) => { if (!settled) { settled = true; resolve(payload); } };
-    const timer = setTimeout(() => { child.kill(); finish({ ok: false, output: `${out}\n[timeout] 安装超过 ${Math.round(INSTALL_TIMEOUT_MS / 60000)} 分钟被中止` }); }, INSTALL_TIMEOUT_MS);
-    const collect = (chunk) => { out += chunk; };
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
-    child.on('error', (error) => { clearTimeout(timer); finish({ ok: false, output: `${out}\n${error?.message ?? error}` }); });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      finish({ ok: code === 0, output: out.slice(-3000) });
-    });
+    const text = () => decodeOutput(Buffer.concat(chunks));
+    const timer = setTimeout(() => { child.kill(); finish({ ok: false, output: `${text()}\n[timeout] 安装超过 ${Math.round(INSTALL_TIMEOUT_MS / 60000)} 分钟被中止` }); }, INSTALL_TIMEOUT_MS);
+    child.stdout.on('data', (chunk) => chunks.push(chunk));
+    child.stderr.on('data', (chunk) => chunks.push(chunk));
+    child.on('error', (error) => { clearTimeout(timer); finish({ ok: false, output: `${text()}\n${error?.message ?? error}` }); });
+    child.on('close', (code) => { clearTimeout(timer); finish({ ok: code === 0, output: text().slice(-3000) }); });
   });
 }
 
