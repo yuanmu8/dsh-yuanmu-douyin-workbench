@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, createWriteStream, mkdirSync, unlinkSync } from 'node:fs';
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import https from 'node:https';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,9 @@ import { randomBytes } from 'node:crypto';
  *  same-origin JSON routes and hands analysis tasks to a Harness session that runs the
  *  huashu-douyin-kit skill. Read-only: this plugin never calls a write API of Douyin. */
 
-const DEFAULT_WORK_DIR = 'F:/python/dsh';
+// Sessions run here. Portable default under the user's home; override with `workDir` in the patch.
+const DEFAULT_WORK_DIR = join(homedir(), '.dsh-yuanmu', 'douyin-workbench');
+const FALLBACK_WORK_DIR = DEFAULT_WORK_DIR;
 const CLI_TIMEOUT_MS = 120 * 1000;
 const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -385,7 +387,7 @@ const KIT_MODES = {
     title: '作品复盘', needsInput: false,
     prompt: () => [
       '用 huashu-douyin-kit skill 的「作品复盘」模式复盘我的抖音账号。',
-      '开工前先读 SKILL.md、experience/经验.md，再读 references/复盘.md；用 douyin-open-cli（已在本机登录）拉取我的作品，运行 scripts/works.py，产出目录用 F:/python/dsh/dsh-yuanmu-douyin-workbench-data/review/。',
+      '开工前先读 SKILL.md、experience/经验.md，再读 references/复盘.md；用 douyin-open-cli（已在本机登录）拉取我的作品，运行 scripts/works.py，产出目录用当前工作目录下的 douyin-review/。',
       '按 reference 的四步分析：头部集中度、分型对比、近10条 vs 之前、增长曲线（如已有快照）。',
       '先说清口径：CLI 没有播放量、完播率和涨粉，比的是互动结构不是流量。',
       '最后给出 3 条可执行的下一步内容建议。',
@@ -502,7 +504,19 @@ async function dispatch(ctx, workDir, title, prompt, bindings) {
 export function apply(ctx, config) {
   let resolved = resolveCli(config);
   let cli = resolved.cli;
-  const workDir = typeof config?.workDir === 'string' && config.workDir.trim() !== '' ? config.workDir.trim() : DEFAULT_WORK_DIR;
+  const configuredWorkDir = typeof config?.workDir === 'string' && config.workDir.trim() !== '' ? config.workDir.trim() : DEFAULT_WORK_DIR;
+  let workDir = configuredWorkDir;
+  let workDirFallback = false;
+  try {
+    if (!existsSync(configuredWorkDir)) {
+      mkdirSync(FALLBACK_WORK_DIR, { recursive: true });
+      workDir = FALLBACK_WORK_DIR;
+      workDirFallback = configuredWorkDir !== FALLBACK_WORK_DIR;
+    }
+  } catch {
+    workDir = homedir();
+    workDirFallback = true;
+  }
   const bindings = new Map();
   let qrToken = null;
   let qrPath = null;
@@ -558,6 +572,8 @@ export function apply(ctx, config) {
         sendJson(res, 200, {
           cliFound: true,
           cliPath: cli,
+          workDir,
+          workDirFallback,
           version: versionMatch ? versionMatch[1] : '',
           loggedIn: Boolean(d.logged_in),
           credentialStatus: d.credential_status ?? null,
@@ -659,7 +675,8 @@ export function apply(ctx, config) {
         const input = field(body, 'input').slice(0, 4000);
         if (KIT_MODES[mode].needsInput && input === '') throw new HttpError(400, 'bad-request', '这个任务需要输入（链接 / 口令 / 关键词）');
         const prompt = KIT_MODES[mode].prompt(input);
-        try { await mkdir(workDir, { recursive: true }); } catch {}
+        try { mkdirSync(workDir, { recursive: true }); } catch {}
+        if (!existsSync(workDir)) throw new HttpError(500, 'work-dir-unavailable', `会话工作目录不可用：${workDir}`);
         const { sessionId, created } = await dispatch(ctx, workDir, KIT_MODES[mode].title, prompt, bindings);
         sendJson(res, 200, { ok: true, sessionId, created, mode, prompt });
       },

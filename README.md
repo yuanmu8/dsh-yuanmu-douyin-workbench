@@ -36,7 +36,7 @@
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `workDir` | `F:/python/dsh` | 百宝箱会话的工作目录 |
+| `workDir` | `~/.dsh-yuanmu/douyin-workbench`（自动创建） | 百宝箱会话的工作目录；配置的路径在本机不存在时自动回退到默认值 |
 | `cliPath` | `%LOCALAPPDATA%\douyin-open-cli\bin\douyin-open-cli.exe`，回退 PATH | `douyin-open-cli` 可执行文件路径 |
 
 ## 限制与边界
