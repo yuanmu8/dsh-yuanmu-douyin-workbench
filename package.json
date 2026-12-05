@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-yuanmu-douyin-workbench",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "private": true,
   "type": "module",
   "description": "抖音运营工作台插件：侧边栏面板，扫码登录、我的作品与收藏数据、文稿查看、网页补位（Edge/Chrome CDP 注入 douyin_web.js 做搜索/详情/主页），并把拆解/热点/对标/复盘等任务一键交给 huashu-douyin-kit 会话。",

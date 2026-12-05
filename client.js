@@ -21,7 +21,8 @@ window.__ModuleLoader__.load({
       modeInstallCli: '安装CLI', handToAi: '交给 AI 会话安装', handingOver: '正在把诊断信息交给 AI 会话…', installHandoverNote: '已自动开了一个 AI 会话接着装（带上了面的诊断信息）。装完后回到这里点「刷新」。', workDirLabel: 'AI 会话工作目录：',
       tabHot: '热点搜索', webLayer: '网页补位', webLoggedIn: '已登录抖音网页：{name}', webLoggedOut: '未登录抖音网页', webNoBrowser: '未找到 Edge/Chrome', webNoKit: '缺少 huashu-douyin-kit 补位脚本', webRunning: '浏览器运行中', webStopped: '浏览器未启动',
       webOpen: '打开抖音网页登录', webOpening: '正在启动浏览器…', webCheck: '检查登录', webChecking: '检查中…', webOpenHint: '会弹出一个独立的 Edge/Chrome 窗口（专用配置，不影响你日常浏览器）。在里面扫码登录抖音后回来点「检查登录」。登录态保存在本机工作目录。',
-      webLoginRequired: '这项任务需要网页补位：已为你打开浏览器，请登录抖音后重试。', webBlocked: '抖音风控或限流：请在浏览器里手动过验证，半小时内不要连续搜索。',
+      webLoginRequired: '这项任务需要网页补位：请先点上方「打开抖音网页登录」，登录后再点一次。', webBlocked: '抖音风控或限流：请在浏览器里手动过验证，半小时内不要连续搜索。',
+      webWhy: '抖音已于 2026-12-05 收回 CLI 的搜索 / 评论 / 他人作品 / 发布接口，CLI 现在只剩「自己的作品、文稿、收藏夹」。带「网页补位」标签的任务只能走你的抖音网页登录态；浏览器只在你点「打开抖音网页登录」时才会启动。',
       hotPlaceholder: '输入关键词，例如「AI编程」「光伏」', hotDays7: '近 7 天', hotDays30: '近 30 天', hotDays0: '不限', hotSearch: '搜索', hotSearching: '搜索中（约 30~60 秒）…', hotBrief: '交给 AI 聚类成简报', hotEmpty: '还没有搜索结果。输入关键词开始。', hotNote: '一次会话只搜 3~5 个词；撞到限流就停半小时。结果已保存为 JSON，AI 简报会基于它。', hotBreakdown: '拆解', hotResultCount: '{n} 条结果', hotSaved: '数据文件：{path}',
       loginTitle: '扫码登录抖音开放平台', loginHint: '登录会申请当前 CLI 版本的全部默认权限（作品列表、作品文稿、收藏夹）。不想用了可在抖音「设置—授权管理」撤销。',
       loginBtn: '生成登录二维码', loginLoading: '正在获取二维码…', qrExpires: '二维码有效期至', qrHint: '请用抖音「扫一扫」扫描二维码并确认授权，然后点下方按钮检查登录结果。',
@@ -35,7 +36,7 @@ window.__ModuleLoader__.load({
       docBtn: '文稿', docLoading: '读取中…', reviewBtn: '单条复盘', docTitle: '作品文稿', docEmpty: '这条作品没有可用文稿。', docClose: '关闭',
       docUnavailable: '接口返回 item_id not available：当前作品不可读取文稿。', copy: '复制', copied: '已复制',
       noTitle: '（无标题）', by: '作者', open: '打开 ↗',
-      kitTitle: '把任务交给 AI 会话', kitHint: '输入链接、分享口令、关键词或主页，再点一张卡片。会话会使用 huashu-douyin-kit skill；缺浏览器补位或火山方舟 key 时它会直接告诉你缺什么。',
+      kitTitle: '把任务交给 AI 会话', kitHint: '输入链接、分享口令、关键词或主页，再点一张卡片。会话会使用 huashu-douyin-kit skill；带「网页补位」标签的任务会先由工作台在你的抖音网页登录态里抓好数据再交给会话。',
       kitInput: '粘贴抖音链接 / 分享口令 / 关键词 / 账号主页…', kitNeedInput: '这张卡片需要先在上方输入内容。', kitRun: '交给 AI →', kitRunning: '正在开会话…',
       kitSent: '任务已发出，正在跳转到会话「抖音·{title}」', kitFailed: '开会话失败：{message}', kitJumpManual: '任务已发出，请在左侧会话列表打开「抖音·{title}」。',
       layerCli: 'CLI', layerWeb: '网页补位', layerVideo: '视频理解', paused: '暂停', modeNeedInput: '需要输入',
@@ -57,7 +58,8 @@ window.__ModuleLoader__.load({
       modeInstallCli: 'Install CLI', handToAi: 'Let an AI session install it', handingOver: 'Handing the diagnostics to an AI session…', installHandoverNote: 'An AI session has been opened to continue the install (with the diagnostics above). Come back here and click Refresh when it finishes.', workDirLabel: 'AI session work dir: ',
       tabHot: 'Trend search', webLayer: 'Web layer', webLoggedIn: 'Douyin web signed in: {name}', webLoggedOut: 'Douyin web not signed in', webNoBrowser: 'Edge/Chrome not found', webNoKit: 'huashu-douyin-kit web script missing', webRunning: 'Browser running', webStopped: 'Browser not running',
       webOpen: 'Open Douyin web to sign in', webOpening: 'Starting browser…', webCheck: 'Check sign-in', webChecking: 'Checking…', webOpenHint: 'A separate Edge/Chrome window opens (dedicated profile; your everyday browser is untouched). Scan the QR code to sign in to Douyin there, then come back and click Check sign-in. The session stays on this machine.',
-      webLoginRequired: 'This task needs the web layer: a browser was opened for you. Sign in to Douyin, then retry.', webBlocked: 'Douyin rate limit or captcha: pass the check in the browser and avoid searching for half an hour.',
+      webLoginRequired: 'This task needs the web layer: click "Open Douyin web to sign in" above, sign in, then try again.', webBlocked: 'Douyin rate limit or captcha: pass the check in the browser and avoid searching for half an hour.',
+      webWhy: 'On 2026-12-05 Douyin removed search, comments, other creators\' videos and publishing from the CLI; only your own videos, transcripts and favorites remain. Cards tagged "Web layer" must use your Douyin web sign-in. The browser starts only when you click "Open Douyin web to sign in".',
       hotPlaceholder: 'Keyword, e.g. "AI coding" or "solar"', hotDays7: 'Last 7 days', hotDays30: 'Last 30 days', hotDays0: 'Any time', hotSearch: 'Search', hotSearching: 'Searching (30–60 s)…', hotBrief: 'Hand to AI for a brief', hotEmpty: 'No results yet. Type a keyword to start.', hotNote: 'Only 3–5 keywords per session; stop for half an hour when throttled. Results are saved as JSON and the AI brief uses that file.', hotBreakdown: 'Breakdown', hotResultCount: '{n} results', hotSaved: 'Data file: {path}',
       loginTitle: 'Sign in to Douyin Open Platform', loginHint: 'Signing in requests every default scope of the current CLI version (own videos, transcripts, favorites). Revoke it in Douyin Settings → Authorization.',
       loginBtn: 'Show sign-in QR code', loginLoading: 'Requesting the QR code…', qrExpires: 'QR code valid until', qrHint: 'Open Douyin, scan the code, confirm the authorization, then check below.',
@@ -71,7 +73,7 @@ window.__ModuleLoader__.load({
       docBtn: 'Transcript', docLoading: 'Loading…', reviewBtn: 'Review', docTitle: 'Transcript', docEmpty: 'No transcript is available for this video.', docClose: 'Close',
       docUnavailable: 'The API says item_id not available: this video has no readable transcript.', copy: 'Copy', copied: 'Copied',
       noTitle: '(untitled)', by: 'by', open: 'Open ↗',
-      kitTitle: 'Hand a task to an AI session', kitHint: 'Paste a link, share code, keyword or profile, then click a card. The session uses the huashu-douyin-kit skill and tells you when a browser layer or an Ark key is missing.',
+      kitTitle: 'Hand a task to an AI session', kitHint: 'Paste a link, share code, keyword or profile, then click a card. The session uses the huashu-douyin-kit skill; cards tagged "Web layer" first get their data fetched by the workbench in your Douyin web session.',
       kitInput: 'Paste a Douyin link / share code / keyword / profile…', kitNeedInput: 'This card needs input above first.', kitRun: 'Run in AI →', kitRunning: 'Opening a session…',
       kitSent: 'Task sent; switching to session "抖音·{title}"', kitFailed: 'Could not open a session: {message}', kitJumpManual: 'Task sent. Open "抖音·{title}" in the session list on the left.',
       layerCli: 'CLI', layerWeb: 'Web layer', layerVideo: 'Video AI', paused: 'Paused', modeNeedInput: 'Needs input',
@@ -211,6 +213,7 @@ window.__ModuleLoader__.load({
       async function openWebLogin() {
         if (webBusy) return;
         setWebBusy(true);
+        setWebNeeded(false);
         try {
           const payload = await api('web/open', {}, WEB_TIMEOUT_MS);
           setWeb((current) => ({ ...(current ?? {}), available: true, running: true, loggedIn: Boolean(payload?.ok), nickname: payload?.nickname ?? null }));
@@ -239,7 +242,7 @@ window.__ModuleLoader__.load({
           showToast(fill(t('kitSent'), { title: t(mode.title) }));
           if (payload?.sessionId) jumpToSession(payload.sessionId, t(mode.title));
         } catch (reason) {
-          if (reason?.code === 'web-login-required') { showToast(t('webLoginRequired')); openWebLogin(); }
+          if (reason?.code === 'web-login-required') { setWebNeeded(true); showToast(t('webLoginRequired')); }
           else if (reason?.code === 'web-blocked') showToast(t('webBlocked'));
           else showToast(fill(t('kitFailed'), { message: errText(reason) }));
         } finally { setRunning(null); }
@@ -255,7 +258,7 @@ window.__ModuleLoader__.load({
           setHotMeta({ keyword, saved: payload?.saved ?? null, count: (payload?.items ?? []).length });
           if (web && !web.loggedIn) setWeb({ ...web, loggedIn: true });
         } catch (reason) {
-          if (reason?.code === 'web-login-required') { showToast(t('webLoginRequired')); openWebLogin(); }
+          if (reason?.code === 'web-login-required') { setWebNeeded(true); showToast(t('webLoginRequired')); }
           else if (reason?.code === 'web-blocked') showToast(t('webBlocked'));
           else showToast(fill(t('loadError'), { message: errText(reason) }));
         } finally { setHotBusy(false); }
@@ -273,6 +276,7 @@ window.__ModuleLoader__.load({
       const [handingOver, setHandingOver] = React.useState(false);
       const [web, setWeb] = React.useState(null);
       const [webBusy, setWebBusy] = React.useState(false);
+      const [webNeeded, setWebNeeded] = React.useState(false);
       const [hotKeyword, setHotKeyword] = React.useState('');
       const [hotDays, setHotDays] = React.useState(7);
       const [hotResults, setHotResults] = React.useState(null);
@@ -576,8 +580,9 @@ window.__ModuleLoader__.load({
           h('span', { style: s.chip(webOk ? 'ok' : 'warn') }, h('span', { style: s.dot(webOk ? 'ok' : 'warn') }), webLabel),
           web?.running ? h('span', { style: s.mono }, t('webRunning')) : null,
           h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 8 } },
-            h('button', { style: { ...s.smallBtn, ...(webBusy ? s.btnDisabled : {}), ...(webOk ? {} : { borderColor: T.accent, color: T.accent }) }, disabled: webBusy || !web?.available, onClick: openWebLogin }, webBusy && !web?.running ? t('webOpening') : t('webOpen')),
+            h('button', { style: { ...s.smallBtn, ...(webBusy ? s.btnDisabled : {}), ...(!webOk ? { borderColor: webNeeded ? T.warn : T.accent, color: webNeeded ? T.warn : T.accent, fontWeight: 600, boxShadow: webNeeded ? `0 0 0 3px ${T.layer2}` : 'none' } : {}) }, disabled: webBusy || !web?.available, onClick: openWebLogin }, webBusy && !web?.running ? t('webOpening') : `🌐 ${t('webOpen')}`),
             h('button', { style: { ...s.smallBtn, ...(webBusy ? s.btnDisabled : {}) }, disabled: webBusy || !web?.running, onClick: checkWebLogin }, t('webCheck')))),
+        h('div', { style: s.cardHint }, t('webWhy')),
         h('div', { style: s.cardHint }, t('webOpenHint')));
 
       /* ---- hot search tab ---- */

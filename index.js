@@ -570,9 +570,10 @@ export function apply(ctx, config) {
   }
   const requireWebLogin = async () => {
     webReady();
-    await web.ensure();
+    // Deliberately does not launch the browser: a card click must never pop a window.
+    if (!(await web.isRunning())) throw new HttpError(409, 'web-login-required', '网页补位未就绪：请先点「打开抖音网页登录」并登录抖音');
     const state = await webLoginState();
-    if (!state.ok) throw new HttpError(409, 'web-login-required', state.error ? `检测登录失败：${state.error}` : '请先在弹出的浏览器窗口里登录抖音');
+    if (!state.ok) throw new HttpError(409, 'web-login-required', state.error ? `检测登录失败：${state.error}` : '请先在浏览器窗口里登录抖音，然后点「检查登录」');
     return state;
   };
 
@@ -622,7 +623,13 @@ export function apply(ctx, config) {
     }),
     route({
       path: 'web/login-check', method: 'POST',
-      handler: async (req, res) => { await requireWebLogin().then((state) => sendJson(res, 200, { ok: true, ...state }), (error) => sendJson(res, 200, { ok: false, code: error.code ?? 'error', message: error.message })); },
+      handler: async (req, res) => {
+        webReady();
+        if (!(await web.isRunning())) { sendJson(res, 200, { ok: false, code: 'web-login-required', message: '浏览器未启动：请先点「打开抖音网页登录」' }); return; }
+        const state = await webLoginState();
+        if (!state.ok) { sendJson(res, 200, { ok: false, code: 'web-login-required', message: state.error ? `检测登录失败：${state.error}` : '尚未登录抖音网页' }); return; }
+        sendJson(res, 200, { ok: true, ...state });
+      },
     }),
     route({
       path: 'web/search',
