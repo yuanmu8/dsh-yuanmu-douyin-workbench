@@ -3,8 +3,9 @@ import { existsSync, createWriteStream, mkdirSync, unlinkSync, readFileSync } fr
 import { readFile } from 'node:fs/promises';
 import https from 'node:https';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, isAbsolute, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { DouyinWebLayer, findBrowser, resolveShare } from './lib/web.js';
 
 /** Host half of the Douyin operations workbench.
  *  It wraps the `douyin-open-cli` binary (auth, own videos, favorites, transcripts) behind
@@ -542,6 +543,39 @@ export function apply(ctx, config) {
   let qrToken = null;
   let qrPath = null;
 
+  // Web fallback layer: the user's Edge/Chrome via CDP + huashu-douyin-kit's douyin_web.js.
+  const kitScript = [process.env.USERPROFILE && join(process.env.USERPROFILE, '.agents', 'skills', 'huashu-douyin-kit', 'scripts', 'web', 'douyin_web.js'),
+    join(homedir(), '.agents', 'skills', 'huashu-douyin-kit', 'scripts', 'web', 'douyin_web.js'),
+    join(homedir(), '.claude', 'skills', 'huashu-douyin-kit', 'scripts', 'web', 'douyin_web.js')].filter(Boolean).find((p) => existsSync(p)) ?? null;
+  const web = new DouyinWebLayer({
+    browserPath: typeof config?.browserPath === 'string' && config.browserPath.trim() !== '' ? config.browserPath.trim() : findBrowser(),
+    profileDir: join(workDir, 'browser-profile'),
+    scriptPath: kitScript ?? '',
+    dataDir: join(workDir, 'douyin-web'),
+  });
+  const webReady = () => {
+    if (!web.available) throw new HttpError(409, 'web-no-browser', '没有找到 Edge/Chrome，可在插件配置 browserPath 指定浏览器路径');
+    if (!kitScript) throw new HttpError(409, 'web-no-kit', '未找到 huashu-douyin-kit 的 scripts/web/douyin_web.js，请先安装该 skill');
+  };
+  const webStatus = async () => ({
+    available: web.available,
+    browserPath: web.browserPath,
+    kitScript: kitScript ?? null,
+    running: await web.isRunning(),
+    loggedIn: null,
+    nickname: null,
+  });
+  async function webLoginState() {
+    try { return await web.isLoggedIn(); } catch (error) { return { ok: false, error: error?.message ?? String(error) }; }
+  }
+  const requireWebLogin = async () => {
+    webReady();
+    await web.ensure();
+    const state = await webLoginState();
+    if (!state.ok) throw new HttpError(409, 'web-login-required', state.error ? `检测登录失败：${state.error}` : '请先在弹出的浏览器窗口里登录抖音');
+    return state;
+  };
+
   const routes = [
     route({
       path: 'install/cli',
@@ -567,6 +601,74 @@ export function apply(ctx, config) {
           error: check.ok ? null : [check.error?.message ?? '安装后探测失败', result.output.trim().split('\n').slice(-3).join(' | ')].filter(Boolean).join(' ｜ '),
         });
       },
+    }),
+    route({
+      path: 'web/status', method: 'GET', json: false,
+      handler: async (req, res) => {
+        const base = await webStatus();
+        if (base.available && base.running) Object.assign(base, await webLoginState());
+        sendJson(res, 200, base);
+      },
+    }),
+    route({
+      path: 'web/open',
+      handler: async (req, res) => {
+        webReady();
+        const running = await web.ensure();
+        // Give the SPA a moment to settle before probing the session.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        sendJson(res, 200, { ok: running, ...(await webLoginState()) });
+      },
+    }),
+    route({
+      path: 'web/login-check', method: 'POST',
+      handler: async (req, res) => { await requireWebLogin().then((state) => sendJson(res, 200, { ok: true, ...state }), (error) => sendJson(res, 200, { ok: false, code: error.code ?? 'error', message: error.message })); },
+    }),
+    route({
+      path: 'web/search',
+      handler: async (req, res) => {
+        await requireWebLogin();
+        const body = await readJsonBody(req);
+        const keyword = field(body, 'keyword').slice(0, 60);
+        if (keyword === '') throw new HttpError(400, 'bad-request', 'keyword 不能为空');
+        const opt = { count: intInRange(body.count, 20, 1, 30), days: intInRange(body.days, 7, 0, 365), maxPages: intInRange(body.maxPages, 3, 1, 5), sort: intInRange(body.sort, 1, 0, 2) };
+        const result = await web.evalInDouyin(`window.__dyk.search(${JSON.stringify(keyword)}, ${JSON.stringify(opt)})`, 180_000);
+        if (!result || result.blocked) throw new HttpError(429, 'web-blocked', result?.raw ? `抖音风控/验证码（${String(result.raw).slice(0, 80)}）：请在浏览器里手动过验证后稍后再试，半小时内不要连续搜索` : '抖音返回为空，可能触发了限流，请稍后再试');
+        const saved = web.save(`search-${keyword.replace(/[^\w\u4e00-\u9fa5]+/g, '_')}`, { keyword, opt, fetchedAt: new Date().toISOString(), result });
+        sendJson(res, 200, { keyword, opt, ...result, saved });
+      },
+    }),
+    route({
+      path: 'web/posts',
+      handler: async (req, res) => {
+        await requireWebLogin();
+        const body = await readJsonBody(req);
+        const secUid = field(body, 'secUid').slice(0, 120);
+        if (!/^[A-Za-z0-9_-]{10,}$/.test(secUid)) throw new HttpError(400, 'bad-request', 'secUid 不合法');
+        const pages = intInRange(body.pages, 3, 1, 5);
+        const result = await web.evalInDouyin(`window.__dyk.posts(${JSON.stringify(secUid)}, ${pages})`, 180_000);
+        if (!result || result.blocked) throw new HttpError(429, 'web-blocked', '抖音风控/验证码：请在浏览器里手动过验证后稍后再试');
+        const saved = web.save(`posts-${secUid.slice(0, 16)}`, { secUid, pages, fetchedAt: new Date().toISOString(), result });
+        sendJson(res, 200, { secUid, ...result, saved });
+      },
+    }),
+    route({
+      path: 'web/detail',
+      handler: async (req, res) => {
+        await requireWebLogin();
+        const body = await readJsonBody(req);
+        const id = field(body, 'id');
+        if (!/^\d{15,21}$/.test(id)) throw new HttpError(400, 'bad-request', '作品 ID 不合法');
+        const detail = await web.evalInDouyin(`window.__dyk.detail(${JSON.stringify(id)})`, 60_000);
+        if (!detail || detail.blocked) throw new HttpError(429, 'web-blocked', '抖音风控/验证码：请稍后再试');
+        const comments = intInRange(body.comments, 40, 0, 80) > 0 ? await web.evalInDouyin(`window.__dyk.comments(${JSON.stringify(id)}, ${intInRange(body.comments, 40, 0, 80)})`, 180_000) : { comments: [] };
+        const saved = web.save(`detail-${id}`, { id, fetchedAt: new Date().toISOString(), detail, comments });
+        sendJson(res, 200, { id, detail, comments, saved });
+      },
+    }),
+    route({
+      path: 'web/resolve', method: 'POST',
+      handler: async (req, res) => sendJson(res, 200, await resolveShare(field(await readJsonBody(req), 'text')) ?? { kind: 'none', id: null, url: null }),
     }),
     route({
       path: 'status', method: 'GET', json: false,
@@ -702,7 +804,46 @@ export function apply(ctx, config) {
         if (mode === '') throw new HttpError(400, 'bad-request', `mode 必须是：${Object.keys(KIT_MODES).filter((key) => !KIT_MODES[key].hidden).join(' / ')}`);
         const input = field(body, 'input').slice(0, 4000);
         if (KIT_MODES[mode].needsInput && input === '') throw new HttpError(400, 'bad-request', '这个任务需要输入（链接 / 口令 / 关键词）');
-        const prompt = KIT_MODES[mode].prompt(input);
+        // Web fallback: when the panel already fetched data (or the layer is available), attach the
+        // saved JSON to the prompt so the session analyses real data instead of searching itself.
+        let dataNote = '';
+        const dataDir = join(workDir, 'douyin-web');
+        const provided = field(body, 'dataPath');
+        if (provided !== '') {
+          const abs = isAbsolute(provided) ? provided : join(workDir, provided);
+          const inside = resolve(abs).startsWith(resolve(dataDir) + sep);
+          if (!inside || !fileHasBytes(abs)) throw new HttpError(400, 'bad-request', 'dataPath 必须是 douyin-web/ 下的数据文件');
+          dataNote = `网页补位数据已由工作台抓取并保存：${abs}\n直接读取这个 JSON 文件做分析，不要再自己去搜索或抓取。`;
+        } else if (['hot', 'digest', 'breakdown', 'account'].includes(mode) && web.available && kitScript) {
+          try {
+            await requireWebLogin();
+            let saved = null;
+            if (mode === 'hot' || mode === 'digest') {
+              const result = await web.evalInDouyin(`window.__dyk.search(${JSON.stringify(input)}, {"count":20,"days":7,"maxPages":3,"sort":1})`, 180_000);
+              if (!result || result.blocked) throw new Error(result?.raw ? `风控/验证码：${String(result.raw).slice(0, 80)}` : '搜索返回为空（可能限流）');
+              saved = web.save(`search-${input.replace(/[^\w\u4e00-\u9fa5]+/g, '_')}`, { keyword: input, fetchedAt: new Date().toISOString(), result });
+            } else {
+              const target = await resolveShare(input);
+              if (mode === 'breakdown' && target?.kind === 'video') {
+                const detail = await web.evalInDouyin(`window.__dyk.detail(${JSON.stringify(target.id)})`, 60_000);
+                const comments = await web.evalInDouyin(`window.__dyk.comments(${JSON.stringify(target.id)}, 60)`, 180_000);
+                if (!detail || detail.blocked) throw new Error('detail 被风控');
+                saved = web.save(`detail-${target.id}`, { id: target.id, fetchedAt: new Date().toISOString(), detail, comments });
+              } else if (mode === 'account' && target?.kind === 'user') {
+                const result = await web.evalInDouyin(`window.__dyk.posts(${JSON.stringify(target.id)}, 3)`, 180_000);
+                if (!result || result.blocked) throw new Error('posts 被风控');
+                saved = web.save(`posts-${target.id.slice(0, 16)}`, { secUid: target.id, fetchedAt: new Date().toISOString(), result });
+              } else {
+                throw new Error(`无法从输入里解析出${mode === 'breakdown' ? '作品链接/ID' : '账号主页链接'}`);
+              }
+            }
+            dataNote = `网页补位数据已由工作台抓取并保存：${saved}\n直接读取这个 JSON 文件做分析，不要再自己去搜索或抓取；视频画面/口播部分按 skill 规则处理（需要视频理解时照旧说明）。`;
+          } catch (error) {
+            if (error instanceof HttpError && error.status === 409) throw error;
+            dataNote = `网页补位取数失败：${error?.message ?? error}\n请按 skill 规则判断缺什么、怎么补，并明确告知用户，不要编造数据。`;
+          }
+        }
+        const prompt = KIT_MODES[mode].prompt(input) + (dataNote ? `\n\n${dataNote}` : '');
         try { mkdirSync(workDir, { recursive: true }); } catch {}
         if (!existsSync(workDir)) throw new HttpError(500, 'work-dir-unavailable', `会话工作目录不可用：${workDir}`);
         const { sessionId, created } = await dispatch(ctx, workDir, KIT_MODES[mode].title, prompt, bindings);

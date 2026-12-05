@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     const NS = 'douyinWorkbench';
     const PANEL_ID = 'dsh-yuanmu-douyin-workbench';
     const API_TIMEOUT_MS = 150 * 1000;
+    const WEB_TIMEOUT_MS = 4 * 60 * 1000;
     const PAGE_SIZE = 30;
 
     /* ---------- dictionaries (zh / en key sets must stay identical) ---------- */
@@ -18,6 +19,10 @@ window.__ModuleLoader__.load({
       installNetTitle: '下载官方安装脚本失败（三种方式都没连上 CDN）', installNetHint: '通常是网络/代理问题：确认这台机器能打开下方的官方指南链接；公司网络请先设置系统代理或 HTTP(S)_PROXY 环境变量，再点「重试」。',
       installAttempts: '尝试记录', manualTitle: '手动安装（复制到 PowerShell 执行）', copyCmd: '复制命令', installLog: '安装日志',
       modeInstallCli: '安装CLI', handToAi: '交给 AI 会话安装', handingOver: '正在把诊断信息交给 AI 会话…', installHandoverNote: '已自动开了一个 AI 会话接着装（带上了面的诊断信息）。装完后回到这里点「刷新」。', workDirLabel: 'AI 会话工作目录：',
+      tabHot: '热点搜索', webLayer: '网页补位', webLoggedIn: '已登录抖音网页：{name}', webLoggedOut: '未登录抖音网页', webNoBrowser: '未找到 Edge/Chrome', webNoKit: '缺少 huashu-douyin-kit 补位脚本', webRunning: '浏览器运行中', webStopped: '浏览器未启动',
+      webOpen: '打开抖音网页登录', webOpening: '正在启动浏览器…', webCheck: '检查登录', webChecking: '检查中…', webOpenHint: '会弹出一个独立的 Edge/Chrome 窗口（专用配置，不影响你日常浏览器）。在里面扫码登录抖音后回来点「检查登录」。登录态保存在本机工作目录。',
+      webLoginRequired: '这项任务需要网页补位：已为你打开浏览器，请登录抖音后重试。', webBlocked: '抖音风控或限流：请在浏览器里手动过验证，半小时内不要连续搜索。',
+      hotPlaceholder: '输入关键词，例如「AI编程」「光伏」', hotDays7: '近 7 天', hotDays30: '近 30 天', hotDays0: '不限', hotSearch: '搜索', hotSearching: '搜索中（约 30~60 秒）…', hotBrief: '交给 AI 聚类成简报', hotEmpty: '还没有搜索结果。输入关键词开始。', hotNote: '一次会话只搜 3~5 个词；撞到限流就停半小时。结果已保存为 JSON，AI 简报会基于它。', hotBreakdown: '拆解', hotResultCount: '{n} 条结果', hotSaved: '数据文件：{path}',
       loginTitle: '扫码登录抖音开放平台', loginHint: '登录会申请当前 CLI 版本的全部默认权限（作品列表、作品文稿、收藏夹）。不想用了可在抖音「设置—授权管理」撤销。',
       loginBtn: '生成登录二维码', loginLoading: '正在获取二维码…', qrExpires: '二维码有效期至', qrHint: '请用抖音「扫一扫」扫描二维码并确认授权，然后点下方按钮检查登录结果。',
       checkLogin: '我已扫码，检查登录', checking: '检查中…', stillPending: '还没收到授权确认，扫完再点一次检查。', loginOk: '登录成功，正在读取作品…', loginFailed: '登录失败：{message}',
@@ -50,6 +55,10 @@ window.__ModuleLoader__.load({
       installNetTitle: 'Could not download the official installer (all three routes failed)', installNetHint: 'Usually a network/proxy issue: make sure this machine can open the official guide link below. On a corporate network set the system proxy or HTTP(S)_PROXY first, then click Retry.',
       installAttempts: 'Attempts', manualTitle: 'Manual install (paste into PowerShell)', copyCmd: 'Copy command', installLog: 'Install log',
       modeInstallCli: 'Install CLI', handToAi: 'Let an AI session install it', handingOver: 'Handing the diagnostics to an AI session…', installHandoverNote: 'An AI session has been opened to continue the install (with the diagnostics above). Come back here and click Refresh when it finishes.', workDirLabel: 'AI session work dir: ',
+      tabHot: 'Trend search', webLayer: 'Web layer', webLoggedIn: 'Douyin web signed in: {name}', webLoggedOut: 'Douyin web not signed in', webNoBrowser: 'Edge/Chrome not found', webNoKit: 'huashu-douyin-kit web script missing', webRunning: 'Browser running', webStopped: 'Browser not running',
+      webOpen: 'Open Douyin web to sign in', webOpening: 'Starting browser…', webCheck: 'Check sign-in', webChecking: 'Checking…', webOpenHint: 'A separate Edge/Chrome window opens (dedicated profile; your everyday browser is untouched). Scan the QR code to sign in to Douyin there, then come back and click Check sign-in. The session stays on this machine.',
+      webLoginRequired: 'This task needs the web layer: a browser was opened for you. Sign in to Douyin, then retry.', webBlocked: 'Douyin rate limit or captcha: pass the check in the browser and avoid searching for half an hour.',
+      hotPlaceholder: 'Keyword, e.g. "AI coding" or "solar"', hotDays7: 'Last 7 days', hotDays30: 'Last 30 days', hotDays0: 'Any time', hotSearch: 'Search', hotSearching: 'Searching (30–60 s)…', hotBrief: 'Hand to AI for a brief', hotEmpty: 'No results yet. Type a keyword to start.', hotNote: 'Only 3–5 keywords per session; stop for half an hour when throttled. Results are saved as JSON and the AI brief uses that file.', hotBreakdown: 'Breakdown', hotResultCount: '{n} results', hotSaved: 'Data file: {path}',
       loginTitle: 'Sign in to Douyin Open Platform', loginHint: 'Signing in requests every default scope of the current CLI version (own videos, transcripts, favorites). Revoke it in Douyin Settings → Authorization.',
       loginBtn: 'Show sign-in QR code', loginLoading: 'Requesting the QR code…', qrExpires: 'QR code valid until', qrHint: 'Open Douyin, scan the code, confirm the authorization, then check below.',
       checkLogin: 'I have scanned — check', checking: 'Checking…', stillPending: 'No authorization yet. Scan first, then check again.', loginOk: 'Signed in. Loading your videos…', loginFailed: 'Sign-in failed: {message}',
@@ -197,6 +206,60 @@ window.__ModuleLoader__.load({
       const loadAll = React.useCallback(() => loadStatus().then((s) => (s?.loggedIn ? loadLists() : null)), [loadStatus, loadLists]);
 
       React.useEffect(() => { loadAll(); }, [loadAll]);
+      React.useEffect(() => { api('web/status').then(setWeb).catch(() => {}); }, []);
+
+      async function openWebLogin() {
+        if (webBusy) return;
+        setWebBusy(true);
+        try {
+          const payload = await api('web/open', {}, WEB_TIMEOUT_MS);
+          setWeb((current) => ({ ...(current ?? {}), available: true, running: true, loggedIn: Boolean(payload?.ok), nickname: payload?.nickname ?? null }));
+          showToast(payload?.ok ? fill(t('webLoggedIn'), { name: payload?.nickname ?? '' }) : t('webLoggedOut'));
+        } catch (reason) { showToast(errText(reason)); } finally { setWebBusy(false); }
+      }
+
+      async function checkWebLogin() {
+        if (webBusy) return;
+        setWebBusy(true);
+        try {
+          const payload = await api('web/login-check', {}, WEB_TIMEOUT_MS);
+          setWeb((current) => ({ ...(current ?? {}), running: true, loggedIn: Boolean(payload?.ok), nickname: payload?.nickname ?? null }));
+          showToast(payload?.ok ? fill(t('webLoggedIn'), { name: payload?.nickname ?? '' }) : t('webLoggedOut'));
+        } catch (reason) { showToast(errText(reason)); } finally { setWebBusy(false); }
+      }
+
+      /** Run a kit mode; a 409 web-login-required opens the browser and tells the user. */
+      async function runMode(mode, options) {
+        if (running) return;
+        const input = (options?.input ?? kitInput).trim();
+        if (mode.needsInput && input === '') { showToast(t('kitNeedInput')); return; }
+        setRunning(mode.key);
+        try {
+          const payload = await api('run', { mode: mode.key, input, ...(options?.dataPath ? { dataPath: options.dataPath } : {}) }, WEB_TIMEOUT_MS);
+          showToast(fill(t('kitSent'), { title: t(mode.title) }));
+          if (payload?.sessionId) jumpToSession(payload.sessionId, t(mode.title));
+        } catch (reason) {
+          if (reason?.code === 'web-login-required') { showToast(t('webLoginRequired')); openWebLogin(); }
+          else if (reason?.code === 'web-blocked') showToast(t('webBlocked'));
+          else showToast(fill(t('kitFailed'), { message: errText(reason) }));
+        } finally { setRunning(null); }
+      }
+
+      async function searchHot() {
+        const keyword = hotKeyword.trim();
+        if (keyword === '' || hotBusy) return;
+        setHotBusy(true);
+        try {
+          const payload = await api('web/search', { keyword, count: 20, days: hotDays, maxPages: 3, sort: 1 }, WEB_TIMEOUT_MS);
+          setHotResults(payload?.items ?? []);
+          setHotMeta({ keyword, saved: payload?.saved ?? null, count: (payload?.items ?? []).length });
+          if (web && !web.loggedIn) setWeb({ ...web, loggedIn: true });
+        } catch (reason) {
+          if (reason?.code === 'web-login-required') { showToast(t('webLoginRequired')); openWebLogin(); }
+          else if (reason?.code === 'web-blocked') showToast(t('webBlocked'));
+          else showToast(fill(t('loadError'), { message: errText(reason) }));
+        } finally { setHotBusy(false); }
+      }
 
       function refresh() {
         if (spinning) return;
@@ -208,6 +271,13 @@ window.__ModuleLoader__.load({
       const [installing, setInstalling] = React.useState(false);
       const [installResult, setInstallResult] = React.useState(null);
       const [handingOver, setHandingOver] = React.useState(false);
+      const [web, setWeb] = React.useState(null);
+      const [webBusy, setWebBusy] = React.useState(false);
+      const [hotKeyword, setHotKeyword] = React.useState('');
+      const [hotDays, setHotDays] = React.useState(7);
+      const [hotResults, setHotResults] = React.useState(null);
+      const [hotMeta, setHotMeta] = React.useState(null);
+      const [hotBusy, setHotBusy] = React.useState(false);
 
       async function beginLogin() {
         setQrLoading(true);
@@ -292,20 +362,6 @@ window.__ModuleLoader__.load({
           if (uiWorkspace && typeof uiWorkspace.openSession === 'function') uiWorkspace.openSession(sessionId);
           else showToast(fill(t('kitJumpManual'), { title }));
         } catch { showToast(fill(t('kitJumpManual'), { title })); }
-      }
-
-      async function runMode(mode) {
-        if (running) return;
-        const input = kitInput.trim();
-        if (mode.needsInput && input === '') { showToast(t('kitNeedInput')); return; }
-        setRunning(mode.key);
-        try {
-          const payload = await api('run', { mode: mode.key, input });
-          showToast(fill(t('kitSent'), { title: t(mode.title) }));
-          if (payload?.sessionId) jumpToSession(payload.sessionId, t(mode.title));
-        } catch (reason) {
-          showToast(fill(t('kitFailed'), { message: errText(reason) }));
-        } finally { setRunning(null); }
       }
 
       async function reviewVideo(item) {
@@ -472,7 +528,7 @@ window.__ModuleLoader__.load({
           .map(([key, value]) => h('div', { style: s.stat, key }, h('span', { style: s.statLabel }, t(key)), h('div', { style: s.statValue }, value)))) : null;
 
       const tabs = showData ? h('div', { style: s.tabs },
-        [['works', 'tabWorks', videos?.length ?? 0], ['favorites', 'tabFavorites', favorites?.length ?? 0], ['kit', 'tabKit', MODES.length]]
+        [['works', 'tabWorks', videos?.length ?? 0], ['favorites', 'tabFavorites', favorites?.length ?? 0], ['hot', 'tabHot', hotMeta?.count ?? 0], ['kit', 'tabKit', MODES.length]]
           .map(([key, label, count]) => h('button', { key, style: s.tab(tab === key), onClick: () => setTab(key) }, t(label), h('span', { style: s.badge(tab === key) }, String(count))))) : null;
 
       /* ---- list rows ---- */
@@ -508,8 +564,51 @@ window.__ModuleLoader__.load({
           })));
       }
 
+      /* ---- web layer (status card shared by hot + kit tabs) ---- */
+      const webOk = Boolean(web?.loggedIn);
+      const webLabel = web === null ? t('loading')
+        : !web.available ? t('webNoBrowser')
+          : !web.kitScript ? t('webNoKit')
+            : webOk ? fill(t('webLoggedIn'), { name: web.nickname ?? '' }) : t('webLoggedOut');
+      const webCard = h('div', { style: { ...s.card, borderColor: webOk ? T.ok : T.border } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+          h('h2', { style: { ...s.cardTitle, margin: 0 } }, t('webLayer')),
+          h('span', { style: s.chip(webOk ? 'ok' : 'warn') }, h('span', { style: s.dot(webOk ? 'ok' : 'warn') }), webLabel),
+          web?.running ? h('span', { style: s.mono }, t('webRunning')) : null,
+          h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 8 } },
+            h('button', { style: { ...s.smallBtn, ...(webBusy ? s.btnDisabled : {}), ...(webOk ? {} : { borderColor: T.accent, color: T.accent }) }, disabled: webBusy || !web?.available, onClick: openWebLogin }, webBusy && !web?.running ? t('webOpening') : t('webOpen')),
+            h('button', { style: { ...s.smallBtn, ...(webBusy ? s.btnDisabled : {}) }, disabled: webBusy || !web?.running, onClick: checkWebLogin }, t('webCheck')))),
+        h('div', { style: s.cardHint }, t('webOpenHint')));
+
+      /* ---- hot search tab ---- */
+      const hotTab = h('div', null,
+        webCard,
+        h('div', { style: s.card },
+          h('div', { style: s.inputRow },
+            h('input', { style: s.input, placeholder: t('hotPlaceholder'), value: hotKeyword, onChange: (event) => setHotKeyword(event.target.value), onKeyDown: (event) => { if (event.key === 'Enter') searchHot(); } }),
+            [7, 30, 0].map((d) => h('button', { key: d, style: { ...s.smallBtn, ...(hotDays === d ? { borderColor: T.accent, color: T.accent, background: T.layer2 } : {}) }, onClick: () => setHotDays(d) }, t(d === 7 ? 'hotDays7' : d === 30 ? 'hotDays30' : 'hotDays0'))),
+            h('button', { style: { ...s.btn, ...s.btnPrimary, ...(hotBusy ? s.btnDisabled : {}) }, disabled: hotBusy || !webOk, onClick: searchHot }, hotBusy ? t('hotSearching') : `🔍 ${t('hotSearch')}`)),
+          h('div', { style: s.cardHint }, t('hotNote')),
+          hotMeta && hotResults !== null && hotResults.length > 0 ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' } },
+            h('span', { style: s.mono }, fill(t('hotResultCount'), { n: hotMeta.count })),
+            h('span', { style: { ...s.mono, overflowWrap: 'anywhere' } }, fill(t('hotSaved'), { path: hotMeta.saved ?? '' })),
+            h('button', { style: { ...s.smallBtn, marginLeft: 'auto', borderColor: T.accent, color: T.accent, ...(running === 'hot' ? s.btnDisabled : {}) }, disabled: Boolean(running), onClick: () => runMode(MODES.find((m) => m.key === 'hot'), { input: hotMeta.keyword, dataPath: hotMeta.saved }) }, running === 'hot' ? t('kitRunning') : `🤖 ${t('hotBrief')}`)) : null,
+          hotResults !== null && hotResults.length === 0 ? h('div', { style: s.empty }, t('hotEmpty')) : null,
+          hotResults !== null && hotResults.length > 0 ? h('table', { style: s.table },
+            h('thead', null, h('tr', null,
+              h('th', { style: s.th }, t('colTitle')), h('th', { style: s.th }, t('by')), h('th', { style: { ...s.th, ...s.thNum } }, '▲'), h('th', { style: { ...s.th, ...s.thNum } }, t('colComment')), h('th', { style: { ...s.th, ...s.thNum } }, t('colCollect')), h('th', { style: { ...s.th, ...s.thNum } }, t('colShare')), h('th', { style: s.th }))),
+            h('tbody', null, hotResults.map((item, index) => h('tr', { key: `${index}-${item.id}` },
+              h('td', { style: s.td }, h('div', { style: s.cellTitle, title: item.desc ?? '' }, (item.desc ?? '').replace(/#[^\s#]+/g, '').trim() || t('noTitle')), h('div', { style: s.cellSub }, `#${item.id} · ${fmtDate(item.create_time)}`)),
+              h('td', { style: { ...s.td, fontSize: 12.5, whiteSpace: 'nowrap' } }, item.author?.nickname ?? '—'),
+              h('td', { style: s.tdNum }, fmtNum(item.stats?.digg)), h('td', { style: s.tdNum }, fmtNum(item.stats?.comment)), h('td', { style: s.tdNum }, fmtNum(item.stats?.collect)), h('td', { style: s.tdNum }, fmtNum(item.stats?.share)),
+              h('td', { style: s.td },
+                h('div', { style: s.actions },
+                  h('a', { style: { ...s.smallBtn, textDecoration: 'none' }, href: `https://www.douyin.com/video/${item.id}`, target: '_blank', rel: 'noopener noreferrer' }, t('open')),
+                  h('button', { style: { ...s.smallBtn, ...(running === 'breakdown' ? s.btnDisabled : {}) }, disabled: Boolean(running), onClick: () => runMode(MODES.find((m) => m.key === 'breakdown'), { input: `https://www.douyin.com/video/${item.id}` }) }, t('hotBreakdown')))))))) : null));
+
       /* ---- kit tab ---- */
       const kit = h('div', null,
+        webCard,
         h('div', { style: s.card },
           h('h2', { style: s.cardTitle }, t('kitTitle')),
           h('div', { style: s.cardHint }, t('kitHint')),
@@ -531,6 +630,7 @@ window.__ModuleLoader__.load({
       if (!showData) body = loginCard;
       else if (tab === 'works') body = renderList(videos, 'works');
       else if (tab === 'favorites') body = renderList(favorites, 'favorites');
+      else if (tab === 'hot') body = hotTab;
       else body = kit;
 
       /* ---- transcript drawer ---- */
